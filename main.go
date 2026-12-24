@@ -112,7 +112,7 @@ func newApp(cfg config, secret []byte) *app {
 	a.usage = newUsageService(cfg)
 	a.github = newGitHubService(runGH)
 	a.apps = newAppsManager(ctx, cfg)
-	a.alerts = newAlertManager(cfg)
+	a.alerts = newAlertManager(cfg, secret)
 	a.push = newPushRegistry(cfg.home)
 	a.apns = &apnsSender{}
 	a.alerts.push = a.push
@@ -247,6 +247,8 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.stream(w, r)
 	case r.URL.Path == "/api/events":
 		a.alertEventsAPI(w, r)
+	case r.URL.Path == "/api/alerts/resolve" && r.Method == "POST":
+		a.resolveAlertsAPI(w, r)
 	case r.URL.Path == "/api/alerts" || r.URL.Path == "/api/alerts/rules" || r.URL.Path == "/api/alerts/snooze-all" || r.URL.Path == "/api/alerts/disarm" || r.URL.Path == "/api/alerts/sinks/test":
 		a.alertsAPI(w, r)
 	case r.URL.Path == "/api/push/web" || strings.HasPrefix(r.URL.Path, "/api/push/web/"):
@@ -435,7 +437,10 @@ func serve(cfg config) error {
 	if err != nil {
 		return err
 	}
+	stop, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	a := newApp(cfg, secret)
+	defer a.usage.stop()
 	a.cleanup.host.tmp = "/tmp"
 	if !a.mind.demo {
 		a.usage.start(a.ctx)
@@ -497,8 +502,7 @@ func serve(cfg config) error {
 		go func() { errors <- srv.Serve(l) }()
 	}
 	fmt.Printf("boxdeck %s on http://%s\n", version, cfg.address(cfg.Port))
-	stop, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stopSignals()
+
 	select {
 	case <-stop.Done():
 	case err = <-errors:
