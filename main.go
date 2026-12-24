@@ -41,6 +41,7 @@ type app struct {
 	machines      machineHistory
 	tv            *tvRegistry
 	mind          *mindService
+	jarvis        *jarvisService
 	cfg           config
 	secret        []byte
 	ctx           context.Context
@@ -93,6 +94,7 @@ func newApp(cfg config, secret []byte) *app {
 	a := &app{cfg: cfg, secret: secret, ctx: ctx, cancel: cancel, gitStatusMemo: map[string]gitStatusCache{}, mcpSessions: map[string]mcpSession{}}
 	a.tv = newTV(cfg)
 	a.mind = newMind(cfg)
+	a.jarvis = newJarvis(cfg, a.mind.demo)
 	if a.mind.db != nil {
 		context.AfterFunc(ctx, func() { a.mind.db.Close() })
 	}
@@ -177,6 +179,9 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "same-origin")
 	if !safeURLPath(r.URL.Path) {
 		http.Error(w, "forbidden", 403)
+		return
+	}
+	if a.serveJarvis(w, r) {
 		return
 	}
 	if a.serveTV(w, r) {

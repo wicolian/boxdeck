@@ -147,6 +147,44 @@ func (a *app) limitAccounts() []object {
 	return out
 }
 
+// The display and voice report the tightest active window on the main
+// account, falling back to the first usable account for that provider.
+// Without a reading, keep the main account's status for sign-in guidance.
+func providerLimit(accounts []object, provider string, now int64) (account object, window *limitWindow) {
+	for _, a := range accounts {
+		name, _ := a["provider"].(string)
+		if displayProvider(name) != provider {
+			continue
+		}
+		main := a["id"] == "claudeAgent" || a["id"] == "codex"
+		if account == nil || main && window == nil {
+			account = a
+		}
+		checked, _ := a["checkedAt"].(int64)
+		if a["state"] != "ok" && !(a["state"] == "stale" && checked > 0 && now-checked < time.Hour.Milliseconds()) {
+			continue
+		}
+		windows, _ := a["windows"].([]limitWindow)
+		var tightest *limitWindow
+		for i := range windows {
+			w := &windows[i]
+			if (w.ID != "weekly" && w.ID != "session") || (w.Reset > 0 && w.Reset <= now) {
+				continue
+			}
+			if tightest == nil || w.Used > tightest.Used || w.Used == tightest.Used && w.ID == "weekly" {
+				tightest = w
+			}
+		}
+		if tightest != nil && (window == nil || main) {
+			account, window = a, tightest
+			if main {
+				break
+			}
+		}
+	}
+	return account, window
+}
+
 func (s *usageService) pollLimits(ctx context.Context, store *usageStore, now time.Time) {
 	next := map[string]limitSample{}
 	primary := filepath.Join(s.cfg.home, ".claude")

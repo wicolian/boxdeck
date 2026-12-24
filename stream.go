@@ -105,6 +105,8 @@ func (a *app) stream(w http.ResponseWriter, r *http.Request) {
 	control := http.NewResponseController(w)
 	ch, unsubscribe := a.live.subscribe()
 	defer unsubscribe()
+	announcements, leave := a.jarvis.subscribe(r.URL.Query().Get("device"), a.jarvisSession(r))
+	defer leave()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
@@ -113,7 +115,12 @@ func (a *app) stream(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-a.ctx.Done():
 			return
+		case out := <-announcements:
+			if !sendJarvis(w, out) {
+				return
+			}
 		case <-tick.C:
+			a.announceJarvis()
 			if !a.sendMind(w, false) {
 				return
 			}
@@ -139,6 +146,8 @@ func (a *app) uiSettings(w http.ResponseWriter, r *http.Request) {
 	b, _ := json.Marshal(a.cfg)
 	var cfg map[string]any
 	_ = json.Unmarshal(b, &cfg)
+	delete(cfg, "jarvis")
+	delete(cfg, "readOnlyTokens")
 	cfg["password"] = "********"
 	cfg["fleetToken"] = "********"
 	if tokens, ok := cfg["tokens"].([]any); ok {
