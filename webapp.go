@@ -144,10 +144,6 @@ func webHandler(dir string, origin, backend *url.URL, deck http.Handler) http.Ha
 					local.Header.Set(key, v)
 				}
 			}
-			// Jarvis binds confirmations and speech to this request identity. It is not a credential.
-			if strings.HasPrefix(route, "/api/jarvis/") {
-				local.Header.Set("Authorization", "T3-Session "+id)
-			}
 			deck.ServeHTTP(w, local)
 			return
 		}
