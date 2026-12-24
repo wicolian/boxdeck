@@ -1,0 +1,10 @@
+Brain for Blender by Anderson M. Winkler
+https://brainder.org/brain-for-blender/
+Creative Commons Attribution-ShareAlike 3.0 Unported
+https://creativecommons.org/licenses/by-sa/3.0/
+
+The hemispheres, cerebellum and stem were joined, smoothed and simplified.
+Normals, curvature, positions, region indices and faces are stored in
+brain.bin and brain-low.bin. The two stills, brain.webp and signin.webp,
+were rendered from these surfaces with original shaders and no user data.
+These four adaptations are licensed under CC BY-SA 3.0. See brain-LICENSE.txt.

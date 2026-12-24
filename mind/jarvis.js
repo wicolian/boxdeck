@@ -1,5 +1,5 @@
 // The host displays this beside the microphone before the first recording.
-export const jarvisPrivacy = "ElevenLabs receives your recording and the words to speak. TypeSafe receives your question and matching names. Boxdeck doesn't save recordings."
+export const jarvisPrivacy = "ElevenLabs gets your audio and the reply. TypeSafe gets your words. Boxdeck saves no recordings."
 
 // A small pass-through-free worklet keeps recording independent of frame rate.
 // Post 32 ms blocks, then flush the final partial block before disconnecting.

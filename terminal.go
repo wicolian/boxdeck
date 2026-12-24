@@ -85,7 +85,7 @@ func (a *app) terminal(w http.ResponseWriter, r *http.Request) {
 	}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(502)
-		io.WriteString(w, fileDocument("Terminal unavailable", "<h2>Terminal is not running</h2><p>Install ttyd and tmux, then enable terminal in the boxdeck config.</p>"))
+		io.WriteString(w, fileDocument("Terminal unavailable", "<h2>Terminal is offline</h2><p>Install ttyd and tmux on this machine and turn on Terminal in the boxdeck configuration.</p>"))
 	}}
 	proxy.ServeHTTP(w, r)
 }

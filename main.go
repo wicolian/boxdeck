@@ -204,6 +204,10 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, http.StatusForbidden, object{"error": "This token is read-only"})
 		return
 	}
+	if r.URL.Path == "/assets/mind/vendor/signin.webp" || r.URL.Path == "/assets/mind/vendor/geist.woff2" {
+		serveMindAsset(w, r)
+		return
+	}
 	if r.URL.Path == "/login" {
 		a.login(w, r)
 		return
@@ -336,6 +340,8 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.files(w, r)
 	case strings.HasPrefix(r.URL.Path, "/term/"):
 		a.terminal(w, r)
+	case strings.HasPrefix(r.URL.Path, "/assets/mind/"):
+		serveMindAsset(w, r)
 	case r.URL.Path == "/assets/views-apps.js":
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			http.Error(w, "Use GET for an app asset", http.StatusMethodNotAllowed)
@@ -387,6 +393,13 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/api/"):
 		jsonReply(w, 404, object{"error": "API route not found"})
 	default:
+		if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", cspDoc)
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(fileDocument("Page not found", `<h1>Page not found</h1><p>This address is no longer available.</p><a href="/">Return to boxdeck</a>`)))
+			return
+		}
 		http.Error(w, "Page not found. Open / to return to the deck.", 404)
 	}
 }

@@ -162,7 +162,8 @@ func (a *app) unauthorized(w http.ResponseWriter, r *http.Request) {
 func (a *app) login(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	nonce := rand.Text()
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; font-src 'self'; script-src 'nonce-"+nonce+"'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
 	next := safeNext(r.URL.Query().Get("next"))
 	message := ""
 	if r.Method == http.MethodPost {
@@ -189,8 +190,60 @@ func (a *app) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Use the sign-in form", 405)
 		return
 	}
-	_ = loginTemplate.Execute(w, map[string]any{"Title": a.cfg.Title, "Next": next, "Error": message, "Style": template.CSS(pageStyle())})
+	_ = loginTemplate.Execute(w, map[string]any{"Next": next, "Error": message, "Nonce": nonce})
 }
 
-var loginTemplate = template.Must(template.New("login").Parse(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in / {{.Title}}</title><style>{{.Style}}
-.login{max-width:380px;margin:14vh auto;padding:24px}.login h1{font-size:20px;margin:0 0 8px}.login p{color:var(--ink-2)}.login label{display:block;margin:20px 0 8px}.login input{width:100%;min-height:48px;padding:12px;border:1px solid var(--seam-hard);border-radius:6px;background:var(--plate);color:var(--ink);font:inherit}.login button{width:100%;min-height:48px;margin-top:24px}.login .error{color:var(--lamp);min-height:24px}@media(max-width:820px){.login input,.login button{min-height:56px}}</style><main class="login"><h1>{{.Title}}</h1><p>One sign-in for your deck, files and terminal.</p><form method="post" action="/login"><input type="hidden" name="next" value="{{.Next}}"><label for="user">User</label><input id="user" name="user" autocomplete="username" required autofocus><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required><p class="error" role="alert">{{.Error}}</p><button type="submit">Sign in</button></form></main></html>`))
+var loginTemplate = template.Must(template.New("login").Parse(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<meta name="theme-color" content="#02050c">
+<title>Sign in / boxdeck</title>
+<style>
+@font-face{font-family:Geist;src:url('/assets/mind/vendor/geist.woff2') format('woff2');font-weight:100 900;font-display:swap}
+*{box-sizing:border-box}
+html{background:#02050c;color:#eaf4ff;color-scheme:dark;font:16px/1.4 Geist,system-ui,sans-serif}
+body{margin:0;min-height:100dvh;display:flex;align-items:center;padding:32px 10vw;isolation:isolate}
+body:before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(90deg,#00040b99,transparent 74%),url('/assets/mind/vendor/signin.webp') 60% center/cover no-repeat}
+.login{width:min(100%,380px)}
+h1{font-size:clamp(42px,4.7vw,68px);font-weight:550;letter-spacing:-.055em;margin:0 0 36px;line-height:1.07}
+label{display:block;margin:20px 0 8px;font-size:15px;font-weight:500;color:#d6e7fb}
+input,button{font:inherit;width:100%;height:54px;border-radius:13px;padding:0 16px}
+input{background:rgba(8,17,32,.88);color:white;border:1px solid #425878;caret-color:#a2d5ff}
+input:focus,button:focus-visible{outline:2px solid #92caff;outline-offset:2px}
+button{background:linear-gradient(#f3f9ff,#bddcff);color:#051021;border:0;font-weight:600;cursor:pointer;margin-top:26px}
+button:hover{background:white}
+button:active{background:#aad3ff}
+.error{font-size:15px;margin:16px 0 0;color:#ffc27a}
+.error:empty{display:none}
+@media(max-width:750px){
+ body{padding:32px 7vw max(10dvh,32px);align-items:flex-end;justify-content:center}
+ body:before{background:linear-gradient(180deg,transparent 8%,#02050c4d 25%,#02050c 53%),url('/assets/mind/vendor/signin.webp') 79% top/auto 58% no-repeat}
+ h1{font-size:44px;margin-bottom:28px}
+}
+@media(max-height:590px){
+ body{padding-block:18px;align-items:center}
+ h1{font-size:32px;margin-bottom:12px}
+ label{margin:12px 0 5px}
+ input,button{height:46px}
+ button{margin-top:18px}
+ body:before{background:linear-gradient(#02050c9c,#02050cf5),url('/assets/mind/vendor/signin.webp') center/cover}
+}
+</style>
+<main class="login">
+<h1>boxdeck</h1>
+<form method="post" action="/login">
+<input type="hidden" name="next" value="{{.Next}}">
+<label for="user">User</label>
+<input id="user" name="user" autocomplete="username" required autofocus>
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<p class="error" role="alert">{{.Error}}</p>
+<button type="submit">Sign in</button>
+</form></main>
+<script nonce="{{.Nonce}}">
+const submit=document.querySelector('button');
+document.querySelector('form').addEventListener('submit',()=>{submit.textContent='Signing in…'});
+window.addEventListener('pageshow',()=>{submit.textContent='Sign in'});
+</script>
+</html>`))
