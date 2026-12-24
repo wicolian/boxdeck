@@ -139,13 +139,15 @@ func webHandler(dir string, origin, backend *url.URL, deck http.Handler) http.Ha
 			local.URL.RawPath = ""
 			local.RequestURI = local.URL.RequestURI()
 			local.Header = make(http.Header)
-			for _, key := range []string{"Content-Type", "Accept", "Accept-Encoding", "Origin", "X-Jarvis-Device", "If-None-Match"} {
+			for _, key := range []string{"Content-Type", "Accept", "Accept-Encoding", "Origin", "X-Jarvis-Device", "X-Jarvis-Stream", "X-Jarvis-Offset", "If-None-Match"} {
 				if v := r.Header.Get(key); v != "" {
 					local.Header.Set(key, v)
 				}
 			}
 			// Jarvis binds confirmations and speech to this request identity. It is not a credential.
-			local.Header.Set("Authorization", "T3-Session "+id)
+			if strings.HasPrefix(route, "/api/jarvis/") {
+				local.Header.Set("Authorization", "T3-Session "+id)
+			}
 			deck.ServeHTTP(w, local)
 			return
 		}
@@ -188,16 +190,18 @@ func webAPI(p, method string) bool {
 	switch method {
 	case "GET":
 		switch p {
-		case "/api/mind", "/api/mind/machines", "/api/mind/live", "/api/mind/thread", "/api/limits", "/api/events", "/api/history", "/api/cost", "/api/ontology/search", "/api/boxes", "/api/ui/procs", "/api/ports", "/api/docker", "/api/net", "/api/net/peers", "/api/apps", "/api/jarvis/devices":
+		case "/api/mind/cleanup/preview", "/api/mind/cleanup/history", "/api/mind/cleanup/auto", "/api/mind", "/api/mind/machines", "/api/mind/live", "/api/mind/thread", "/api/limits", "/api/events", "/api/history", "/api/cost", "/api/ontology/search", "/api/boxes", "/api/ui/procs", "/api/ports", "/api/docker", "/api/net", "/api/net/peers", "/api/apps", "/api/jarvis/devices":
 			return true
 		}
 		if id, ok := strings.CutPrefix(p, "/api/mind/machines/"); ok {
 			return id != "" && !strings.Contains(id, "/")
 		}
 		return strings.HasPrefix(p, "/api/jarvis/say/") || strings.HasPrefix(p, "/api/apps/") && strings.HasSuffix(p, "/log")
+	case "PUT":
+		return p == "/api/mind/cleanup/auto"
 	case "POST":
 		switch p {
-		case "/api/jarvis/ask", "/api/jarvis/confirm", "/api/jarvis/devices", "/api/apps/reload", "/api/proc/kill":
+		case "/api/mind/cleanup/run", "/api/jarvis/listen", "/api/jarvis/ask", "/api/jarvis/confirm", "/api/jarvis/devices", "/api/apps/reload", "/api/proc/kill":
 			return true
 		}
 		return strings.HasPrefix(p, "/api/apps/") && slices.Contains([]string{"start", "stop", "restart"}, path.Base(p))

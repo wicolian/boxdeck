@@ -20,6 +20,8 @@ func TestWebSessionIsCheckedPerRequest(t *testing.T) {
 		permissions := grant
 		switch r.Header.Get("Cookie") {
 		case "session=full":
+		case "session=partial":
+			permissions = strings.TrimSuffix(grant, `,"relay:write"`)
 		case "session=scoped":
 			permissions = `"orchestration:read"`
 		default:
@@ -32,6 +34,15 @@ func TestWebSessionIsCheckedPerRequest(t *testing.T) {
 	backend, _ := url.Parse(server.URL)
 	origin, _ := url.Parse("https://work.example")
 	handler := webHandler(t.TempDir(), origin, backend, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/mind/cleanup/run" || r.URL.Path == "/api/mind/cleanup/auto" {
+			if !(&app{}).authed(r) {
+				t.Error("missing verified session at the cleanup boundary")
+				http.Error(w, "denied", 403)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
 		if r.URL.Path == "/api/proc/kill" {
 			w.WriteHeader(202)
 			return
@@ -52,6 +63,36 @@ func TestWebSessionIsCheckedPerRequest(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		if w.Code != tc.want || len(w.Result().Cookies()) > 0 {
 			t.Errorf("%s, %s: status %d, want %d without issuing a cookie", tc.cookie, tc.path, w.Code, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		cookie, authorization, method, path, demo string
+		want                                      int
+	}{
+		{"session=partial", "", "POST", "mind/cleanup/run", "", 403},
+		{"", "Bearer example", "POST", "mind/cleanup/run", "", 403},
+		{"boxdeck_tv=example", "", "POST", "mind/cleanup/run", "", 401},
+		{"", "T3-Session demo", "POST", "mind/cleanup/run", "", 403},
+		{"session=full", "", "POST", "mind/cleanup/run", "", 204},
+		{"session=full", "", "PUT", "mind/cleanup/auto", "", 204},
+		{"session=full", "", "PUT", "mind/cleanup/run", "", 404},
+		{"session=full", "", "PUT", "mind/cleanup/auto", "1", 403},
+		{"session=full", "", "POST", "mind/cleanup/run", "1", 403},
+		{"session=full", "", "POST", "tv/approve", "", 404},
+	} {
+		t.Setenv("BOXDECK_DEMO", tc.demo)
+		r := httptest.NewRequest(tc.method, "/boxdeck/api/"+tc.path, strings.NewReader("{}"))
+		r.Host = origin.Host
+		r.Header.Set("Origin", origin.String())
+		r.Header.Set("Cookie", tc.cookie)
+		r.Header.Set("Authorization", tc.authorization)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("%s %s with %s %s, demo %s: got %d, want %d", tc.method, tc.path, tc.cookie, tc.authorization, tc.demo, w.Code, tc.want)
+		}
+		if tc.authorization == "T3-Session demo" && (&app{}).authed(r) {
+			t.Error("a session label authorized a direct request")
 		}
 	}
 	t.Setenv("BOXDECK_DEMO", "")
