@@ -186,6 +186,11 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
+	// A paired display never borrows a browser session, even for owner-only
+	// routes with their own authentication, such as cleanup and voice.
+	if a.serveDisplay(w, r) {
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, cleanupPrefix) {
 		a.cleanupAPI(w, r)
 		return

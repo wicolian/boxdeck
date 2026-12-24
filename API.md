@@ -262,6 +262,56 @@ The default is to hide thread titles. The server blanks the title and sets
 `titlesHidden` on Mind snapshots and live data, including completions and
 input requests. Enabling titles does not grant thread or graph detail access.
 
+### Shared display at `/tv`
+
+Open `/tv` on the screen. In a signed-in deck browser, open Settings,
+enter the code and a screen name, and choose Approve TV. Use Revoke access
+to disconnect a screen. The remote switches views with Left, Right or Select.
+The default view follows requests for input, then machine warnings.
+Back belongs to the host app. A hidden WebView pauses drawing, the slow
+drift and polling. On return it checks the map and current state. To measure
+slower displays, open `/tv?dots=6000`. The default is 12,000 particles
+and the low quality renderer accepts a budget from 2,000 to 12,000.
+
+This display has a separate session. Its response never includes thread titles
+or project names, even when the older TV API has titles enabled. The existing
+Android client and its read-only token use the API above.
+
+| Route | Purpose |
+| --- | --- |
+| POST `/tv/start` | Get a six-character code, five-minute expiry and private single-use ticket. |
+| POST `/tv/poll` | Exchange the ticket after owner approval. Use the same poll body and interval as above. |
+| GET `/tv/map` | Anonymous thread and project keys, timestamps, counts and provider. Supports conditional requests. |
+| GET `/tv/state` | Anonymous work relationships, waiting status, provider limits and machine readings. |
+| GET `/tv/film.json` | Paired display only. Metadata for the current complete silent film set. |
+| GET `/tv/film/{version}/{key}.mp4` | Paired display only. Current keys are `home`, `in`, `agents`, `back`. Supports HTTP byte ranges. |
+
+The owner still approves and revokes devices through `/api/tv/approve`
+and `/api/tv/revoke`. A successful display poll sets an HttpOnly, SameSite
+Strict cookie scoped to `/tv`. With that cookie, only reads of the display
+page, its static dependencies and the display data and film routes are allowed.
+The page cannot issue actions. An unpaired or revoked display receives 401
+on its data requests and returns to pairing. Treat missing samples as
+unknown and never render them as zero. Keep the ticket out of logs and URLs.
+
+### Native display playback
+
+Set `BOXDECK_TV_FILMS` to the private directory containing `film.json`
+and a subdirectory named by its version. If any clip is missing, the display
+gets 404 for the set and an empty `filmVersion` in `/tv/state`. A manifest
+has schema 1, version, width, height, fps and a clips object. Each clip
+contains frames, bytes, sha256 and places. A place is an [x, y, depth] triple,
+in pixels from the top left with depth 0 far to 1 near. Stationary clips
+have one row of places. Flights have one row per frame.
+
+Use the zero-based `place` on each active agent and input request only
+when the display's downloaded version matches `filmVersion`. Overlapping
+lights share a point and the request takes priority. Verify all sizes,
+hashes and playback before replacing a working version. Each provider's
+`left` percentage and `resetAt` (Unix milliseconds) can be null.
+The tightest current session or weekly window on the main usable account
+wins. No account name or ID is sent.
+
 ## Read endpoints
 
 ```sh

@@ -23,9 +23,11 @@ type tvSettings struct {
 }
 type tvChallenge struct {
 	code, name string
+	display    bool
 	expires    time.Time
 }
 type tvRegistry struct {
+	films filmStore
 	sync.Mutex
 	path                   string
 	data                   tvSettings
@@ -36,6 +38,7 @@ type tvRegistry struct {
 
 func newTV(cfg config) *tvRegistry {
 	v := &tvRegistry{path: filepath.Join(filepath.Dir(cfg.path), "tv.json"), pending: map[string]tvChallenge{}}
+	v.films.dir = os.Getenv("BOXDECK_TV_FILMS")
 	var data tvSettings
 	if b, e := os.ReadFile(v.path); e == nil && json.Unmarshal(b, &data) == nil {
 		v.data = data
@@ -76,6 +79,10 @@ func (a *app) tvSession(r *http.Request) (ok, hidden bool) {
 
 func (a *app) tvAPI(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
+	display := path == "/tv/start" || path == "/tv/poll"
+	if display {
+		path = "/api" + path
+	}
 	if path != "/api/tv/start" && path != "/api/tv/poll" && !a.ownerCookie(r) {
 		jsonReply(w, 403, object{"error": "Sign in to manage TVs"})
 		return
@@ -97,6 +104,7 @@ func (a *app) tvAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Code, Name, Ticket, ID string
+		DisplayOnly            bool `json:"displayOnly"`
 		ShowTitles             *bool
 	}
 	if r.ContentLength != 0 && json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&body) != nil {
@@ -140,7 +148,7 @@ func (a *app) tvAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		ticket := rand.Text()
 		expires := now.Add(5 * time.Minute)
-		v.pending[ticket] = tvChallenge{code: code, expires: expires}
+		v.pending[ticket] = tvChallenge{code: code, expires: expires, display: display}
 		jsonReply(w, 200, object{"code": code, "ticket": ticket, "expiresAt": expires.UnixMilli()})
 		return
 	case "/api/tv/approve":
@@ -148,7 +156,7 @@ func (a *app) tvAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for ticket, p := range v.pending {
-			if p.code != strings.ToUpper(strings.TrimSpace(body.Code)) || p.name != "" {
+			if p.code != strings.ToUpper(strings.TrimSpace(body.Code)) || p.name != "" || (body.DisplayOnly && !p.display) {
 				continue
 			}
 			p.name = strings.TrimSpace(body.Name)
@@ -166,7 +174,7 @@ func (a *app) tvAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p, ok := v.pending[body.Ticket]
-		if !ok {
+		if !ok || p.display != display {
 			jsonReply(w, 200, object{"state": "expired"})
 			return
 		}
@@ -175,10 +183,14 @@ func (a *app) tvAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		secret := rand.Text()
-		next.Devices = append(next.Devices, tvDevice{a.sign("tv:" + secret), p.name, now.UnixMilli()})
+		name, scope, domain := "boxdeck_tv", "/", "tv:"
+		if display {
+			name, scope, domain = displayCookie, "/tv", "display:"
+		}
+		next.Devices = append(next.Devices, tvDevice{a.sign(domain + secret), p.name, now.UnixMilli()})
 		if v.save(next) {
 			delete(v.pending, body.Ticket)
-			http.SetCookie(w, &http.Cookie{Name: "boxdeck_tv", Value: secret, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: 365 * 86400})
+			http.SetCookie(w, &http.Cookie{Name: name, Value: secret, Path: scope, HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: 365 * 86400})
 			jsonReply(w, 200, object{"state": "paired"})
 			return
 		}

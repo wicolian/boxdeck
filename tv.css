@@ -1,0 +1,180 @@
+@font-face {
+  font-family: Geist;
+  src: url('/tv/vendor/geist.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --space: rgb(1 5 11);
+  --ice: rgb(238 247 255);
+  --dim: rgb(184 210 236);
+  --amber: rgb(255 193 112);
+  --edge: 6%;
+  --body: clamp(20px, 1.5vw, 44px);
+  font:
+    400 var(--body)/1.35 Geist,
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--ice);
+  background: var(--space);
+}
+* {
+  box-sizing: border-box;
+}
+body,
+p,
+h1 {
+  margin: 0;
+}
+main,
+canvas,
+#display {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+canvas {
+  pointer-events: none;
+  transition: opacity 0.4s ease-out;
+}
+[hidden] {
+  display: none !important;
+}
+#display,
+canvas,
+#pair {
+  animation: shift 173s ease-in-out infinite alternate;
+}
+.paused :is(#display, canvas, #pair) {
+  animation-play-state: paused;
+}
+@keyframes shift {
+  from {
+    transform: translate(-0.4%, 0.5%);
+  }
+  to {
+    transform: translate(0.5%, -0.55%);
+  }
+}
+#pair,
+#connection,
+#devices,
+#notice {
+  position: absolute;
+  text-shadow: 0 1px 8px var(--space);
+}
+#pair,
+#connection {
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.5em;
+  text-align: center;
+  padding: var(--edge);
+}
+#pair h1 {
+  font-size: 1.75em;
+  letter-spacing: -0.04em;
+  font-weight: 500;
+}
+#pair p,
+#notice {
+  color: var(--dim);
+}
+#code {
+  font-size: clamp(60px, 8vw, 190px);
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  margin: 0.24em 0;
+}
+#pair {
+  background:
+    linear-gradient(90deg, rgba(0, 3, 10, 0.93), rgba(0, 4, 12, 0.28)),
+    url('/tv/vendor/signin.webp') center/cover;
+  justify-items: start;
+  text-align: left;
+  padding-left: 10%;
+}
+#display[data-shape='galaxy'] .agent-readout {
+  display: none;
+}
+#display .agent-tag {
+  line-height: 1.2;
+}
+#display .agent-say {
+  font-size: calc(57 * var(--scale));
+  max-width: 52%;
+}
+#display .agent-readout {
+  font-variant-numeric: normal;
+}
+#display .agent-clock {
+  font-variant-numeric: tabular-nums;
+}
+.text-only #display[data-shape='brain'] {
+  background: center/contain no-repeat url('/tv/vendor/brain.webp');
+}
+.text-only :is(.agent-line, .agent-tag) {
+  display: none;
+}
+#notice {
+  top: var(--edge);
+  right: var(--edge);
+  text-align: right;
+  max-width: 40%;
+}
+#devices {
+  inset: 0;
+}
+.device {
+  position: absolute;
+  max-width: 40%;
+  line-height: 1.42;
+}
+.device strong {
+  font-size: 1.15em;
+  font-weight: 500;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device span {
+  display: inline-block;
+  color: var(--dim);
+  margin-right: 0.7em;
+}
+.low,
+.device .low,
+#notice:not(:empty) {
+  color: var(--amber);
+}
+
+.text-only canvas {
+  display: none;
+}
+.text-only #devices {
+  inset: var(--edge);
+  display: grid;
+  align-content: center;
+  gap: 1em;
+}
+.text-only .device {
+  position: static;
+  max-width: none;
+  transform: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  #pair,
+  canvas,
+  #display {
+    animation: none;
+  }
+  canvas {
+    transition: none;
+  }
+}
