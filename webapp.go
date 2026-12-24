@@ -187,10 +187,20 @@ func webHandler(dir string, origin, backend *url.URL, deck http.Handler) http.Ha
 }
 
 func webAPI(p, method string) bool {
+	if rest, ok := strings.CutPrefix(p, "/api/mind/reviews/"); ok {
+		id, action, nested := strings.Cut(rest, "/")
+		if id == "" {
+			return false
+		}
+		if method == "GET" {
+			return !nested
+		}
+		return method == "POST" && (rest == "order" || nested && slices.Contains([]string{"approve", "skip", "resume", "next"}, action))
+	}
 	switch method {
 	case "GET":
 		switch p {
-		case "/api/mind/cleanup/preview", "/api/mind/cleanup/history", "/api/mind/cleanup/auto", "/api/mind", "/api/mind/machines", "/api/mind/live", "/api/mind/thread", "/api/limits", "/api/events", "/api/history", "/api/cost", "/api/ontology/search", "/api/boxes", "/api/ui/procs", "/api/ports", "/api/docker", "/api/net", "/api/net/peers", "/api/apps", "/api/jarvis/devices":
+		case "/api/mind/reviews", "/api/mind/cleanup/preview", "/api/mind/cleanup/history", "/api/mind/cleanup/auto", "/api/mind", "/api/mind/machines", "/api/mind/live", "/api/mind/thread", "/api/limits", "/api/events", "/api/history", "/api/cost", "/api/ontology/search", "/api/boxes", "/api/ui/procs", "/api/ports", "/api/docker", "/api/net", "/api/net/peers", "/api/apps", "/api/jarvis/devices":
 			return true
 		}
 		if id, ok := strings.CutPrefix(p, "/api/mind/machines/"); ok {
