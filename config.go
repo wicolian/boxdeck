@@ -51,6 +51,8 @@ func (s *shortcut) UnmarshalJSON(b []byte) error {
 func (s shortcut) MarshalJSON() ([]byte, error) { return json.Marshal([2]any{s.Name, s.Port}) }
 
 type config struct {
+	Accounts           []accountHome     `json:"accounts,omitempty"`
+	T3Path             string            `json:"t3Path,omitempty"`
 	Port               portNumber        `json:"port"`
 	Bind               string            `json:"bind"`
 	Host               string            `json:"host"`
@@ -180,6 +182,7 @@ func loadConfig(path, home string) (config, error) {
 	default:
 		return c, fmt.Errorf("mirror must be true, false or auto")
 	}
+	c.T3Path = expandHome(c.T3Path, home)
 	c.FilesRoot = expandHome(c.FilesRoot, home)
 	c.FilesRoot, err = filepath.Abs(c.FilesRoot)
 	if err != nil {

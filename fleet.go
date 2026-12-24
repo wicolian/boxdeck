@@ -15,6 +15,7 @@ import (
 )
 
 type peerDevice struct {
+	Latency    float64  `json:"latencyMs,omitempty"`
 	Name       string   `json:"name"`
 	DNSName    string   `json:"dnsName,omitempty"`
 	OS         string   `json:"os,omitempty"`
@@ -109,7 +110,9 @@ func probePeer(parent context.Context, node netNode, fleetToken string) peerDevi
 		device.Message = "Health probe could not be created"
 		return device
 	}
+	start := time.Now()
 	response, err := client.Do(request)
+	device.Latency = float64(time.Since(start).Microseconds()) / 1000
 	if err != nil {
 		device.Message = "boxdeck not installed"
 		return device

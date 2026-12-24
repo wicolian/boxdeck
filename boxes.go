@@ -20,6 +20,7 @@ type boxConfig struct {
 }
 
 type boxCard struct {
+	Latency    float64  `json:"latencyMs,omitempty"`
 	Name       string   `json:"name"`
 	URL        string   `json:"url"`
 	Local      bool     `json:"local"`
@@ -59,7 +60,7 @@ func boxUsageFromObject(value object) boxUsage {
 }
 
 func discoveredBox(device peerDevice) boxCard {
-	return boxCard{Name: device.Name, URL: device.URL, OK: device.Boxdeck, Health: device.Health, Agents: device.Agents, Ports: device.Ports, Usage: boxUsageFromObject(device.Usage), Discovered: true}
+	return boxCard{Latency: device.Latency, Name: device.Name, URL: device.URL, OK: device.Boxdeck, Health: device.Health, Agents: device.Agents, Ports: device.Ports, Usage: boxUsageFromObject(device.Usage), Discovered: true}
 }
 
 type boxCache struct {
@@ -162,6 +163,15 @@ func collectionLength(value any) int {
 }
 
 func (a *app) fetchBox(ctx context.Context, cfg boxConfig) boxCard {
+	card := a.readBox(ctx, cfg)
+	if card.OK {
+		if usage, usageErr := fetchRemoteUsage(ctx, cfg, 30); usageErr == nil {
+			card.Usage = boxUsageFromResponse(usage)
+		}
+	}
+	return card
+}
+func (a *app) readBox(ctx context.Context, cfg boxConfig) boxCard {
 	card := boxCard{Name: cfg.Name, URL: cfg.URL, Health: object{}}
 	requestCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -175,8 +185,10 @@ func (a *app) fetchBox(ctx context.Context, cfg boxConfig) boxCard {
 		Ports  []json.RawMessage `json:"ports"`
 	}
 	if err == nil {
+		start := time.Now()
 		response, requestErr := (&http.Client{}).Do(req)
 		if requestErr == nil {
+			card.Latency = float64(time.Since(start).Microseconds()) / 1000
 			defer response.Body.Close()
 			if response.StatusCode != http.StatusOK {
 				err = fmt.Errorf("remote returned HTTP %d", response.StatusCode)
@@ -212,8 +224,5 @@ func (a *app) fetchBox(ctx context.Context, cfg boxConfig) boxCard {
 	}
 	card.Agents = len(state.Agents)
 	card.Ports = len(state.Ports)
-	if usage, usageErr := fetchRemoteUsage(ctx, cfg, 30); usageErr == nil {
-		card.Usage = boxUsageFromResponse(usage)
-	}
 	return card
 }

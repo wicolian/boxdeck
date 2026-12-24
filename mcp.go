@@ -522,6 +522,9 @@ func mcpNumber(description string) map[string]any {
 func (a *app) mcpTools() []mcpTool {
 	empty := func() map[string]any { return mcpSchema(map[string]any{}) }
 	tools := []mcpTool{
+		{Name: "ontology", Description: "Count objects and links in the work graph.", InputSchema: empty(), Call: a.ontologyTool("/api/ontology")},
+		{Name: "ontology_search", Description: "Find work by name, ID or state, such as running.", InputSchema: mcpSchema(object{"q": mcpString("Search term")}, "q"), Call: a.ontologyTool("/api/ontology/search")},
+		{Name: "ontology_object", Description: "Read one object, its links and any account limits.", InputSchema: mcpSchema(object{"id": mcpString("Object ID")}, "id"), Call: a.ontologyTool("/api/ontology/object")},
 		{Name: "box_state", Description: "Read the complete live state of this box.", InputSchema: empty(), Call: func(context.Context, map[string]any) (mcpToolResult, error) { return mcpJSONResult(a.state()), nil }},
 		{Name: "box_ports", Description: "List listening ports and their owning processes.", InputSchema: empty(), Call: func(context.Context, map[string]any) (mcpToolResult, error) {
 			return mcpJSONResult(a.collect.getPorts()), nil

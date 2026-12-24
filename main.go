@@ -38,6 +38,9 @@ var alertsCSS []byte
 var version = "dev"
 
 type app struct {
+	machines      machineHistory
+	tv            *tvRegistry
+	mind          *mindService
 	cfg           config
 	secret        []byte
 	ctx           context.Context
@@ -88,6 +91,11 @@ func newApp(cfg config, secret []byte) *app {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &app{cfg: cfg, secret: secret, ctx: ctx, cancel: cancel, gitStatusMemo: map[string]gitStatusCache{}, mcpSessions: map[string]mcpSession{}}
+	a.tv = newTV(cfg)
+	a.mind = newMind(cfg)
+	if a.mind.db != nil {
+		context.AfterFunc(ctx, func() { a.mind.db.Close() })
+	}
 	a.live = newLiveHub(ctx, cfg.home)
 	a.browser = newBrowserManager(cfg.home, ctx)
 	a.peers = &peerDiscovery{}
@@ -171,6 +179,9 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
+	if a.serveTV(w, r) {
+		return
+	}
 	// A read-only token is refused before any other route, including /login, /mcp and /cdp.
 	if a.readOnlyBearer(r) && !readOnlyAllows(r) {
 		jsonReply(w, http.StatusForbidden, object{"error": "This token is read-only"})
@@ -211,6 +222,8 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		http.SetCookie(w, &http.Cookie{Name: "boxdeck", Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0)})
 		http.Redirect(w, r, "/login", 303)
+	case mindPath(r):
+		a.mindAPI(w, r, false)
 	case r.URL.Path == "/api/stream":
 		a.stream(w, r)
 	case r.URL.Path == "/api/events":
@@ -401,7 +414,10 @@ func serve(cfg config) error {
 		return err
 	}
 	a := newApp(cfg, secret)
-	a.usage.start(a.ctx)
+	if !a.mind.demo {
+		a.usage.start(a.ctx)
+	}
+	go a.mind.run(a.ctx)
 	defer a.cancel()
 	defer a.apps.stopAll()
 	defer a.mirrors.close()
@@ -421,6 +437,9 @@ func serve(cfg config) error {
 		listeners = append(listeners, l)
 	}
 	a.health.sample()
+	if !a.mind.demo {
+		go a.watchMachines()
+	}
 	a.startAlerts()
 	a.startTerminal()
 	a.workers.Add(2)

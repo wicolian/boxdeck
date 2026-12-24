@@ -57,8 +57,10 @@ func (a *app) usageAllAPI(w http.ResponseWriter, r *http.Request) {
 		jsonReply(w, http.StatusMethodNotAllowed, object{"error": "Use GET to read all device usage"})
 		return
 	}
-	days := usageDays(r)
-	local := a.usage.snapshot(r.Context(), days)
+	jsonReply(w, 200, a.allUsage(r.Context(), usageDays(r)))
+}
+func (a *app) allUsage(ctx context.Context, days int) allUsageResponse {
+	local := a.usage.snapshot(ctx, days)
 	result := allUsageResponse{Providers: map[string]usageProviderResponse{}, Boxes: []allUsageBox{{Name: a.cfg.Host, URL: "http://" + a.cfg.Host + ":" + strconv.Itoa(int(a.cfg.Port)), Local: true, OK: true, Providers: local.Providers}}}
 	addUsageResponse(&result, local)
 
@@ -70,7 +72,7 @@ func (a *app) usageAllAPI(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			remote, err := fetchRemoteUsage(r.Context(), cfg, days)
+			remote, err := fetchRemoteUsage(ctx, cfg, days)
 			box := allUsageBox{Name: cfg.Name, URL: cfg.URL, Providers: map[string]usageProviderResponse{}}
 			if err != nil {
 				box.Error = err.Error()
@@ -88,7 +90,7 @@ func (a *app) usageAllAPI(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	wg.Wait()
-	for _, device := range a.discoveredDevices(r.Context()) {
+	for _, device := range a.discoveredDevices(ctx) {
 		if !device.Boxdeck {
 			continue
 		}
@@ -110,7 +112,7 @@ func (a *app) usageAllAPI(w http.ResponseWriter, r *http.Request) {
 		result.Boxes = append(result.Boxes, box)
 	}
 	result.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	jsonReply(w, http.StatusOK, result)
+	return result
 }
 
 func addUsageResponse(all *allUsageResponse, response usageResponse) {
