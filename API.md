@@ -41,7 +41,7 @@ A read-only token can only send `GET` or `HEAD` to exactly these paths:
 - `/api/health`
 - `/api/github`
 - `/api/mind`, `/api/mind/live`, `/api/limits`, `/api/ontology`
-- `/api/history`, `/api/events` (machine JSON only), `/api/cost`
+- `/api/history`, `/api/events` (machine JSON only), `/api/cost`, `/api/mind/machines`
 
 Every other request with a read-only token gets `403`. This includes `/api/run`, all `POST`,
 `PUT` and `DELETE` requests, websocket upgrades, `/api/pair*`, `/api/connect`,
@@ -109,6 +109,48 @@ States are `ok`, `stale`, `signedOut` and `error`. A previous good sample can
 remain visible during a failure. Check its time before relying on it.
 For a pace marker, compare the used fraction with the elapsed fraction of the
 window, clamped to zero through one.
+
+### Machines
+
+`GET /api/mind/machines` returns `{t,machines}`. The first machine has ID
+`local`. Use the other IDs as opaque values. Each row contains the following
+fields.
+
+| Fields | Meaning |
+|---|---|
+| `id`, `name`, `os`, `online`, `lastSeen`, `measured` | Identity, reachability, last known contact in Unix milliseconds and availability of machine readings |
+| `cores`, `cpuPct`, `uptime` | Logical processors, utilization in percent and seconds since boot |
+| `memUsed`, `memTotal`, `diskUsed`, `diskTotal` | Memory and root disk in bytes |
+| `netRx`, `netTx` | Receive and send rates in bytes per second |
+| `counts` | Counts of processes, agents, ports, containers and failedServices |
+| `topMem`, `topCpu`, `failedServices` | Up to five processes per ranking and the names of failed services |
+
+`GET /api/mind/machines/{id}` returns `{t,machine,processes,ports,containers,failedServices}`.
+A process has `pid`, `startTicks`, `name`, `kind` (agent, server, browser,
+container or other), `mem` in bytes, `cpu` in percent, `age` in seconds,
+`folder` and `threadId`. Only the final folder name can appear. Linux can
+attribute a process when its launch marker matches a known T3 thread and
+the process start counter still matches. The API omits command arguments.
+Join TCP listeners to their process by `pid`. Each listener has a port,
+protocol, PID and name. Running Docker containers have an ID, name and state.
+
+On macOS the machine list and history count a stopped launchd job only when
+its last exit status was positive and its label belongs to a plist in
+`~/Library/LaunchAgents`, `/Library/LaunchAgents` or `/Library/LaunchDaemons`.
+Apple jobs (`com.apple.*`) and signal stops are excluded. Boxdeck refreshes
+the installed labels once a minute.
+
+A missing measurement is null, including a rate waiting for a second sample.
+An empty list means the collector succeeded and found nothing. Phones, TVs,
+older servers and peers without authorized state access can still appear with
+`measured: false`. Both the TV cookie and read-only bearer can read totals.
+They receive null rankings and service lists, and detail requests return 403.
+
+The deck caches samples for four seconds on demand. It contacts only configured
+boxes and authenticated discovered peers for detail. The server-to-server
+request uses the target's `local` path with its existing bearer and a two-second
+timeout. Summary requests add `?summary=1` to avoid transferring the full list.
+These routes accept reads only. Never send a remote PID to the local stop route.
 
 ### Pair a TV
 
@@ -658,3 +700,9 @@ The stdio bridge is included in the same binary:
 boxdeck mcp --to http://box:8100 --token "$TOKEN"
 claude mcp add boxdeck -- boxdeck mcp --to http://box:8100 --token "$TOKEN"
 ```
+
+### Restricted machine peers
+
+With `peerOnly: true`, the server binds only to its verified Tailscale IPv4 address. It accepts exactly `GET /api/mind/machines/local?summary=1` with a configured `bdr_` bearer. Invalid credentials return 401. All other paths, methods, query strings and upgrades return 404. No dashboard routes or background collectors run. This does not expand the read-only allowlist on a normal dashboard.
+
+The result has `t` in Unix milliseconds and `machine` containing `id: "local"`, `summaryOnly: true`, OS, online and measured flags, cores, CPU percentage, used and total memory and disk bytes, uptime and network rates. Unknown values remain null. The hub uses `boxes[].summaryOnly: true` with a per-peer token and Tailscale IPv4 URL including the port. Both machine list and detail reuse those totals. Process lists, service names, containers, ports and usage are unavailable. See [peer setup and removal](docs/peer.md).

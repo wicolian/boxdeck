@@ -38,6 +38,7 @@ var alertsCSS []byte
 var version = "dev"
 
 type app struct {
+	machineReads  machineCache
 	machines      machineHistory
 	tv            *tvRegistry
 	mind          *mindService
@@ -232,6 +233,8 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		http.SetCookie(w, &http.Cookie{Name: "boxdeck", Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1, Expires: time.Unix(1, 0)})
 		http.Redirect(w, r, "/login", 303)
+	case r.URL.Path == machinePath || strings.HasPrefix(r.URL.Path, machinePath+"/"):
+		a.machineReadsAPI(w, r, false)
 	case mindPath(r):
 		a.mindAPI(w, r, false)
 	case r.URL.Path == "/api/stream":
@@ -419,6 +422,9 @@ func (a *app) focusHerdr(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, 200, object{"focused": body.PaneID})
 }
 func serve(cfg config) error {
+	if cfg.PeerOnly {
+		return servePeer(cfg)
+	}
 	secret, err := loadSecret(filepath.Join(filepath.Dir(cfg.path), "secret"))
 	if err != nil {
 		return err

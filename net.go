@@ -42,6 +42,15 @@ func nodeIPs(value []string) []string {
 	return result
 }
 
+func deviceLabel(host, dns string) string {
+	if strings.TrimSpace(host) == "" || strings.EqualFold(strings.TrimSpace(host), "localhost") {
+		if first, _, _ := strings.Cut(dns, "."); first != "" {
+			return first
+		}
+	}
+	return host
+}
+
 func parseTailscaleStatus(data []byte) (tailscaleStatus, error) {
 	var raw struct {
 		Self struct {
@@ -64,9 +73,9 @@ func parseTailscaleStatus(data []byte) (tailscaleStatus, error) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return tailscaleStatus{}, err
 	}
-	status := tailscaleStatus{Self: netNode{Name: raw.Self.HostName, DNSName: strings.TrimSuffix(raw.Self.DNSName, "."), OS: raw.Self.OS, LastSeen: raw.Self.LastSeen, IPs: nodeIPs(raw.Self.TailscaleIPs), Online: raw.Self.Online}, Peers: []netNode{}}
+	status := tailscaleStatus{Self: netNode{Name: deviceLabel(raw.Self.HostName, raw.Self.DNSName), DNSName: strings.TrimSuffix(raw.Self.DNSName, "."), OS: raw.Self.OS, LastSeen: raw.Self.LastSeen, IPs: nodeIPs(raw.Self.TailscaleIPs), Online: raw.Self.Online}, Peers: []netNode{}}
 	for _, peer := range raw.Peer {
-		status.Peers = append(status.Peers, netNode{Name: peer.HostName, DNSName: strings.TrimSuffix(peer.DNSName, "."), OS: peer.OS, LastSeen: peer.LastSeen, IPs: nodeIPs(peer.TailscaleIPs), Online: peer.Online})
+		status.Peers = append(status.Peers, netNode{Name: deviceLabel(peer.HostName, peer.DNSName), DNSName: strings.TrimSuffix(peer.DNSName, "."), OS: peer.OS, LastSeen: peer.LastSeen, IPs: nodeIPs(peer.TailscaleIPs), Online: peer.Online})
 	}
 	sort.Slice(status.Peers, func(i, j int) bool { return status.Peers[i].Name < status.Peers[j].Name })
 	return status, nil

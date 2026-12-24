@@ -68,6 +68,9 @@ func (a *app) allUsage(ctx context.Context, days int) allUsageResponse {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, cfg := range configs {
+		if cfg.SummaryOnly {
+			continue
+		}
 		cfg := cfg
 		wg.Add(1)
 		go func() {

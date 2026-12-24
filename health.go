@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -108,17 +109,7 @@ func (s *healthSampler) sample() {
 			h["partial"] = true
 		}
 	}
-	d := s.disk.get(30*time.Second, func() object {
-		lines := strings.Split(sh(s.ctx, "df", "-k", "/"), "\n")
-		d := object{"total": float64(0), "used": float64(0), "pct": float64(0)}
-		if len(lines) > 1 {
-			p := strings.Fields(lines[1])
-			if len(p) > 4 {
-				d["total"], d["used"], d["pct"] = number(p[1])*1024, number(p[2])*1024, number(strings.TrimSuffix(p[4], "%"))
-			}
-		}
-		return d
-	})
+	d := rootDisk(s.ctx, &s.disk)
 	h["diskTotal"], h["diskUsed"], h["diskPct"] = d["total"], d["used"], d["pct"]
 	h["host"], _ = os.Hostname()
 	h["t"] = time.Now().UnixMilli()
@@ -146,4 +137,34 @@ func (s *healthSampler) snapshot() (object, map[string][]float64) {
 		hist[k] = append([]float64{}, v...)
 	}
 	return s.health, hist
+}
+
+func rootDisk(ctx context.Context, disk *memo[object]) object {
+	return disk.get(30*time.Second, func() object {
+		return parseRootDisk(sh(ctx, "df", "-k", "/"), runtime.GOOS)
+	})
+}
+
+func parseRootDisk(output, goos string) object {
+	_, rows, _ := strings.Cut(output, "\n")
+	row, _, _ := strings.Cut(rows, "\n")
+	p := strings.Fields(row)
+	d := object{"total": float64(0), "used": float64(0), "pct": float64(0)}
+	if len(p) < 5 {
+		return d
+	}
+	if goos != "darwin" {
+		d["total"], d["used"], d["pct"] = number(p[1])*1024, number(p[2])*1024, number(strings.TrimSuffix(p[4], "%"))
+		return d
+	}
+	// APFS reports Used for the sealed root snapshot, but Available
+	// reflects the shared container that also holds user data.
+	total, totalErr := strconv.ParseUint(p[1], 10, 64)
+	available, availableErr := strconv.ParseUint(p[3], 10, 64)
+	if totalErr != nil || availableErr != nil || total == 0 || available > total {
+		return d
+	}
+	used := total - available
+	d["total"], d["used"], d["pct"] = float64(total)*1024, float64(used)*1024, 100*float64(used)/float64(total)
+	return d
 }

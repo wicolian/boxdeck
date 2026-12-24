@@ -51,6 +51,7 @@ func (s *shortcut) UnmarshalJSON(b []byte) error {
 func (s shortcut) MarshalJSON() ([]byte, error) { return json.Marshal([2]any{s.Name, s.Port}) }
 
 type config struct {
+	PeerOnly           bool              `json:"peerOnly,omitempty"`
 	Reviews            reviewConfig      `json:"reviews,omitzero"`
 	Jarvis             jarvisConfig      `json:"jarvis,omitzero"`
 	Accounts           []accountHome     `json:"accounts,omitempty"`
@@ -163,7 +164,10 @@ func loadConfig(path, home string) (config, error) {
 	if c.Host, err = normalizeHost(c.Host); err != nil {
 		return c, err
 	}
-	if c.Password == "" {
+	if c.PeerOnly && !isTailnetIP(c.Bind) {
+		return c, fmt.Errorf("peerOnly requires a Tailscale IPv4 bind address")
+	}
+	if c.Password == "" && !c.PeerOnly {
 		return c, fmt.Errorf("set a password in %s or BOXDECK_PASSWORD; run boxdeck install to set up", path)
 	}
 	if c.User == "" || strings.ContainsAny(c.User, ":\r\n") {
@@ -224,6 +228,12 @@ func loadConfig(path, home string) (config, error) {
 		c.Boxes[i].URL, err = normalizeBoxURL(c.Boxes[i].URL)
 		if err != nil {
 			return c, fmt.Errorf("boxes[%d].url: %w", i, err)
+		}
+		if b := c.Boxes[i]; b.SummaryOnly {
+			u, _ := url.Parse(b.URL)
+			if !isTailnetIP(u.Hostname()) || u.Port() == "" || !validPeerToken(b.Token) {
+				return c, fmt.Errorf("boxes[%d] needs a Tailscale IPv4 URL with port and a read-only token", i)
+			}
 		}
 	}
 	if c.Known[strconv.Itoa(int(c.Port))] == "" {

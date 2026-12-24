@@ -580,3 +580,5 @@ same build in GitHub Actions and attaches all four binaries to a GitHub Release.
 The [Node files in `legacy/`](./legacy/) are frozen for one release.
 
 MIT.
+
+[Add a read-only Linux or Mac peer](docs/peer.md) to show machine totals without running the full dashboard on that device.

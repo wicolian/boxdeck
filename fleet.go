@@ -150,26 +150,29 @@ func probePeer(parent context.Context, node netNode, fleetToken string) peerDevi
 }
 
 func fetchPeerJSON(ctx context.Context, client *http.Client, target, token string) (object, error) {
+	var v object
+	err := fetchPeerInto(ctx, client, target, token, &v)
+	return v, err
+}
+func fetchPeerInto(ctx context.Context, client *http.Client, target, token string, value any) error {
 	requestCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, target, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("remote returned HTTP %d", response.StatusCode)
+		return fmt.Errorf("remote returned HTTP %d", response.StatusCode)
 	}
-	var value object
-	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(&value); err != nil {
-		return nil, err
-	}
-	return value, nil
+	return json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(value)
 }
 
 func (a *app) discoveredDevices(ctx context.Context) []peerDevice {

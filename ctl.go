@@ -198,6 +198,9 @@ func ctlCommand(argv []string) error {
 			found := false
 			for _, box := range cfg.Boxes {
 				if box.Name == args.Box {
+					if box.SummaryOnly {
+						return fmt.Errorf("this peer only serves machine totals")
+					}
 					args.To, args.Token, found = box.URL, box.Token, true
 					break
 				}
