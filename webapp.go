@@ -167,8 +167,11 @@ func webAPI(p, method string) bool {
 	switch method {
 	case "GET":
 		switch p {
-		case "/api/mind", "/api/mind/live", "/api/mind/thread", "/api/limits", "/api/events", "/api/history", "/api/cost", "/api/ontology/search", "/api/boxes", "/api/ui/procs", "/api/ports", "/api/docker", "/api/net", "/api/net/peers", "/api/apps", "/api/jarvis/devices":
+		case "/api/mind", "/api/mind/machines", "/api/mind/live", "/api/mind/thread", "/api/limits", "/api/events", "/api/history", "/api/cost", "/api/ontology/search", "/api/boxes", "/api/ui/procs", "/api/ports", "/api/docker", "/api/net", "/api/net/peers", "/api/apps", "/api/jarvis/devices":
 			return true
+		}
+		if id, ok := strings.CutPrefix(p, "/api/mind/machines/"); ok {
+			return id != "" && !strings.Contains(id, "/")
 		}
 		return strings.HasPrefix(p, "/api/jarvis/say/") || strings.HasPrefix(p, "/api/apps/") && strings.HasSuffix(p, "/log")
 	case "POST":
