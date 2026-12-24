@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -31,6 +32,10 @@ func TestWebSessionIsCheckedPerRequest(t *testing.T) {
 	backend, _ := url.Parse(server.URL)
 	origin, _ := url.Parse("https://work.example")
 	handler := webHandler(t.TempDir(), origin, backend, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/proc/kill" {
+			w.WriteHeader(202)
+			return
+		}
 		if r.URL.Path != "/api/boxes" || r.Header.Get("Cookie") != "" || !(&app{}).authed(r) {
 			t.Error("invalid identity at the deck boundary")
 		}
@@ -49,6 +54,27 @@ func TestWebSessionIsCheckedPerRequest(t *testing.T) {
 			t.Errorf("%s, %s: status %d, want %d without issuing a cookie", tc.cookie, tc.path, w.Code, tc.want)
 		}
 	}
+	t.Setenv("BOXDECK_DEMO", "")
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`{"pid":23}`, 400},
+		{`{"pid":1,"startTicks":456}`, 400},
+		{`{"pid":23,"startTicks":456,"machine":"other"}`, 400},
+		{`{"pid":23,"signal":"SIGTERM","startTicks":456}`, 202},
+	} {
+		r := httptest.NewRequest("POST", "/boxdeck/api/proc/kill", strings.NewReader(tc.body))
+		r.Host = origin.Host
+		r.Header.Set("Cookie", "session=full")
+		r.Header.Set("Origin", origin.String())
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != tc.want {
+			t.Errorf("Stop %s returned %d, want %d", tc.body, w.Code, tc.want)
+		}
+	}
+
 }
 
 func TestWebProxyPinsOriginAndForwarding(t *testing.T) {

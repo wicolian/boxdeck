@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -113,7 +114,27 @@ func webHandler(dir string, origin, backend *url.URL, deck http.Handler) http.Ha
 				http.Error(w, http.StatusText(status), status)
 				return
 			}
+			if !read && os.Getenv("BOXDECK_DEMO") == "1" && !strings.HasPrefix(route, "/api/jarvis/") {
+				http.Error(w, "Machine actions are disabled in demo mode", 403)
+				return
+			}
 			local := r.Clone(context.WithValue(r.Context(), webSession{}, id))
+			if route == "/api/proc/kill" {
+				// The legacy API accepts a bare PID. The web client must always identify the process instance.
+				raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+				var stop struct {
+					PID    int    `json:"pid"`
+					Start  uint64 `json:"startTicks"`
+					Signal string `json:"signal"`
+				}
+				decoder := json.NewDecoder(bytes.NewReader(raw))
+				decoder.DisallowUnknownFields()
+				if err != nil || decoder.Decode(&stop) != nil || stop.Start == 0 || killGuard(stop.PID, os.Getpid()) != nil || decoder.Decode(new(any)) != io.EOF {
+					http.Error(w, "Select a current local process", 400)
+					return
+				}
+				local.Body = io.NopCloser(bytes.NewReader(raw))
+			}
 			local.URL.Path = route
 			local.URL.RawPath = ""
 			local.RequestURI = local.URL.RequestURI()
