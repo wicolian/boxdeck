@@ -1,3 +1,4 @@
+import { reviewerForm, exception, receipt } from './review-options.js'
 import { showThread } from './views-mind.js'
 
 const root = document.getElementById('reviews-view')
@@ -35,8 +36,15 @@ root.innerHTML = `
     <h1 tabindex="-1">Reviews</h1>
     <button class="bd-button" data-refresh aria-label="Refresh reviews" title="Refresh reviews">${icon('refresh')}</button>
   </header>
+  <div class="review-tools" hidden>
+    <button class="bd-button" data-automatic aria-pressed="true"></button>
+    <button class="bd-button" data-settings>Reviewer settings</button>
+    <button class="bd-button" data-add>Add PR</button>
+  </div>
   <div class="review-notice" role="status"></div>
   <div class="review-list" aria-label="Reviews"><p class="bd-loading">Checking reviews…</p></div>`
+const tools = root.querySelector('.review-tools')
+const automatic = tools.querySelector('[data-automatic]')
 const list = root.querySelector('.review-list')
 const heading = root.querySelector('h1')
 const refresh = root.querySelector('[data-refresh]')
@@ -55,6 +63,7 @@ function duration(ms) {
 }
 function status(row) {
   if (row.state === 'reviewing') return 'In progress'
+  if (row.plan?.hold && row.state === 'waiting') return 'On hold'
   if (row.state === 'waiting') return row.priority ? 'Next in line' : 'Queued'
   if (row.state === 'skipped') return 'Skipped'
   if (row.reason === 'stopped') return 'Stopped'
@@ -81,6 +90,7 @@ function reviewRow(row) {
     <span class="review-copy">
       <strong>${esc(listTitle(row.title))}</strong>
       <span class="review-by">${byline(row)}</span>
+      ${exception(row) ? `<span class="review-custom">${esc(exception(row))}</span>` : ''}
       ${hint ? `<span class="review-hint">${esc(hint)}</span>` : ''}
     </span>
     <span class="review-verdict">${esc(status(row))}${row.since ? `<time title="${stamp(row.since)}">${duration(row.since)}</time>` : ''}</span>
@@ -96,12 +106,17 @@ function render() {
     count.parentElement.setAttribute('aria-label', n ? `Reviews, ${n} ${n === 1 ? 'needs' : 'need'} your attention` : 'Reviews')
   }
   if (!visible()) return
+  tools.hidden = typeof data?.automatic !== 'boolean'
+  for (const b of tools.querySelectorAll('button')) b.disabled = offline || data?.stale || busy
+  automatic.textContent = data?.automatic ? 'Automatic on' : 'Automatic off'
+  automatic.setAttribute('aria-pressed', String(Boolean(data?.automatic)))
   const warnings = []
   if (data?.reviewerRunning === false) warnings.push('The reviewer is off.')
   if (offline || data?.stale) {
     warnings.push((offline ? 'Boxdeck is offline.' : 'GitHub is unavailable.') +
       (data?.checkedAt ? ' Last checked ' + stamp(data.checkedAt) + '. Actions are paused.' : ''))
   }
+  notice.classList.toggle('review-success', !warnings.length && !offline)
   notice.textContent = [...warnings, message].filter(Boolean).join(' ')
   heading.textContent = !data?.enabled || n == null ? 'Reviews' :
     n === 1 ? '1 review needs you' : n ? `${n} reviews need you` : 'Nothing needs you'
@@ -164,12 +179,22 @@ function can(action) {
 }
 function detail(row) {
   selected = row
-  const choices = []
+  const choices = [], position = []
+  const waitingForStart = row.state === 'waiting' && can('start')
   const add = (action, label, primary = false) => {
-    if (can(action)) choices.push(`<button class="bd-button ${primary ? 'primary' : ''}" data-action="${action}">${label}</button>`)
+    if (!can(action)) return
+    const section = row.plan && ['next', 'hold', 'release', 'order', 'skip'].includes(action) && row.state === 'waiting' ? position : choices
+    section.push(`<button class="bd-button ${primary ? 'primary' : ''}" data-action="${action}">${label}</button>`)
   }
-  add('approve', 'Approve…', true)
-  add('next', 'Review next')
+  add('message', 'Message reviewer', true)
+  add('restart', 'Restart…')
+  add('stop', 'Stop…')
+  add('start', row.state === 'waiting' ? 'Start review…' : 'Review again…', waitingForStart || !can('approve'))
+  add('edit', 'Review options')
+  add('hold', 'Hold')
+  add('release', 'Release hold')
+  add('approve', 'Approve…', !waitingForStart)
+  if (!row.plan?.hold) add('next', 'Review next')
   const waiting = data.reviews.filter(r => r.actions.includes('order'))
   if (waiting.length > 1 && waiting.length <= 35) add('order', 'Reorder queue')
   add('skip', 'Skip')
@@ -187,7 +212,9 @@ function detail(row) {
   frame(row.title || 'Pull request', `
     <p class="review-by">${byline(row)}</p>
     <h3>${esc(status(row))}</h3>
-    <p>${esc(row.sentence || row.reason || (row.state === 'reviewing' ? 'The reviewer is checking this version.' : 'No review summary yet.'))}</p>
+    <p>${esc((row.state === 'waiting' ? row.reason : row.sentence || row.reason) || (row.state === 'reviewing' ? 'The reviewer is checking this version.' : 'No review summary yet.'))}</p>
+    ${row.state === 'waiting' && exception(row) ? `<p class="review-custom">${esc(exception(row))}</p>` : ''}
+    ${receipt(row)}
     ${findings ? '<h3>Findings</h3>' + findings : ''}
     <dl>${row.author && row.author !== row.requestedBy ? `<dt>Author</dt><dd>${esc(row.author)}</dd>` : ''}
     ${row.round ? `<dt>Round</dt><dd>${row.round}</dd>` : ''}
@@ -195,6 +222,8 @@ function detail(row) {
     ${row.head ? `<dt>Commit</dt><dd><code>${esc(row.head.slice(0, 10))}</code></dd>` : ''}
     </dl>
     <div class="review-links">${links.join('')}</div>
+    ${position.length ? `<details class="review-position"><summary>Queue position and holds</summary>
+      <div>${position.join('')}</div></details>` : ''}
     ${choices.length ? `<footer>${choices.join('')}</footer>` : ''}`)
 }
 function approval() {
@@ -225,27 +254,82 @@ function reorder() {
     </div>`).join('')}
     <footer><button class="bd-button" data-back>Back</button><button class="bd-button primary" data-save>Save order</button></footer>`)
 }
+const load = (query = '') => getJSON(base + '/settings?search=' + encodeURIComponent(query))
+async function options(action) {
+  const row = action === 'settings' ? null : selected
+  frame(row ? 'Review options' : 'Reviewer settings', '<p>Checking available models…</p>')
+  const title = sheet.querySelector('h2')
+  try {
+    const catalog = await load()
+    // T3 returns a short catalog first. Look up a saved model outside that list by name.
+    const chosen = row?.plan?.override?.model ? row.plan.override : catalog.repos[row?.repo] || catalog.defaults
+    if (catalog.models && !catalog.models.some(m => m.provider === chosen.provider && m.model === chosen.model)) {
+      const extra = (await load(chosen.model)).models || []
+      for (const m of extra) if (!catalog.models.some(x => x.provider === m.provider && x.model === m.model)) catalog.models.push(m)
+    }
+    if (sheet.open && title.isConnected) reviewerForm({ sheet, frame, row, action, catalog, rows: data.reviews, send: submit, load })
+  } catch {
+    if (title.isConnected) sheet.querySelector('p').textContent = 'Could not load settings. Refresh reviews and try again.'
+  }
+}
+function promptAction(action) {
+  const add = action === 'add'
+  const stop = action === 'stop'
+  const title = add ? 'Add a pull request' : stop ? 'Stop this review?' : 'Message reviewer'
+  frame(title, `<form class="review-form">
+    ${add ? `<label>GitHub pull request link<input type="url" class="bd-field" name="url" maxlength="1000" required></label>
+      <small>Use an open PR from your organization. ${data.automatic ? 'The reviewer will start it automatically.' : 'You choose when it starts.'}</small>` :
+    `<p><strong>${esc(selected.title || selected.repo)}</strong></p>
+      ${stop ? '<p>This draft will be discarded without posting to GitHub. The review will stay on hold until you start it.</p>' :
+      '<label>Private message<textarea class="bd-field" name="note" rows="4" maxlength="2000" required></textarea></label><small>Sent to the running reviewer for this round only.</small>'}`}
+    <footer><button type="button" class="bd-button" ${add ? 'data-close' : 'data-back'}>${stop ? 'Keep reviewing' : 'Cancel'}</button>
+    <button class="bd-button primary" type="submit">${add ? 'Add to queue' : stop ? 'Stop review' : 'Send message'}</button></footer>
+  </form>`)
+  const form = sheet.querySelector('form')
+  form.oninput = () => { sheet.querySelector('.review-notice').textContent = '' }
+  form.onsubmit = e => {
+    e.preventDefault()
+    submit(action, add ? { url: form.elements.url.value.trim() } : stop ? { confirm: true } : { note: form.elements.note.value.trim() })
+  }
+}
+tools.querySelector('[data-settings]').onclick = () => options('settings')
+tools.querySelector('[data-add]').onclick = () => promptAction('add')
+automatic.onclick = () => submit('automatic', { automatic: !data.automatic })
+
 async function submit(action, body = {}) {
-  if (busy || !can(action)) return
+  const queue = ['add', 'settings', 'automatic'].includes(action)
+  if (busy || offline || data.stale || (!queue && !can(action))) return
+  if (['message', 'restart', 'stop'].includes(action)) {
+    body.runId = selected.used.runId
+    body.threadId = selected.used.threadId
+  }
   busy = true
-  const route = action === 'order' ? 'order' : encodeURIComponent(selected.id) + '/' + action
-  const status = sheet.querySelector('[role=status]')
+  const route = queue || action === 'order' ? action : encodeURIComponent(selected.id) + '/' + action
+  const status = sheet.open ? sheet.querySelector('.review-notice') : notice
+  const controls = [...(sheet.open ? sheet : tools).querySelectorAll('button:enabled,textarea:enabled,select:enabled,input:enabled')]
   status.textContent = action === 'approve' ? 'Checking the commit…' : 'Saving…'
-  for (const el of sheet.querySelectorAll('button,textarea')) el.disabled = true
+  for (const el of controls) el.disabled = true
   try {
     const response = await fetch(base + '/' + route, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     })
     const result = await response.json()
     if (!response.ok || !result.ok) throw new Error(result.error || 'Check the review before trying again.')
-    message = result.warning || ({ approve: 'Approval recorded.', skip: 'Review skipped.', resume: 'Review resumed.', next: 'This review is next.', order: 'Review order saved.' })[action]
+    message = result.warning || ({
+      add: 'PR added to the queue.', settings: 'Reviewer settings saved.', edit: 'Review options saved.',
+      automatic: body.automatic ? 'Reviews start automatically.' : 'You start new reviews. Active reviews continue.',
+      start: 'Review queued.', hold: 'Review on hold.', release: 'Hold released.',
+      stop: 'Stop requested. Posting is blocked.', restart: 'Stop requested. The new review is queued.',
+      message: 'Message sent to the reviewer.', approve: 'Approval recorded.', skip: 'Review skipped.', resume: 'Review resumed.', next: 'This review is next.', order: 'Review order saved.' })[action]
     sheet.close()
   } catch (error) {
     status.textContent = error instanceof TypeError || error instanceof SyntaxError
       ? 'Could not verify the result. Check GitHub and refresh before trying again.' : error.message
-    sheet.querySelector('[data-close]').disabled = false
+    if (!sheet.open) message = status.textContent
+    for (const el of controls) el.disabled = false
     status.scrollIntoView({ block: 'nearest' })
   } finally {
+    if (loading) await loading
     busy = false
     await update()
   }
@@ -267,6 +351,8 @@ sheet.addEventListener('click', e => {
   }
   if (button.hasAttribute('data-back')) return detail(selected)
   const { action, index, move } = button.dataset
+  if (['start', 'edit', 'restart'].includes(action)) return options(action)
+  if (['message', 'stop'].includes(action)) return promptAction(action)
   if (action === 'approve') return approval()
   if (action === 'order') {
     order = data.reviews.filter(r => r.actions.includes('order'))

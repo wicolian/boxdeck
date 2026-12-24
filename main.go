@@ -550,7 +550,9 @@ func main() {
 		return
 	}
 	var err error
-	if command == "ctl" {
+	if command == "review-models" {
+		err = reviewModelsCommand(os.Args[2:])
+	} else if command == "ctl" {
 		err = ctlCommand(os.Args[2:])
 	} else if command == "usage" {
 		err = usageCommand(os.Args[2:])

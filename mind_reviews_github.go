@@ -308,7 +308,7 @@ func (v *reviewService) makeRow(pr remoteReviewPR, files *reviewFiles, active ma
 	}
 	freshRequest := requested && (posted == 0 && r.reviewed != h || requestTime > posted)
 	job, running := active[r.threadID]
-	if !running && t.Finished == 0 {
+	if !running && t.Finished == 0 && r.used == nil {
 		job, running = active[ref]
 	}
 	failed := currentRun && t.Status == "FAILED" && t.Finished*1000 > posted
@@ -324,6 +324,11 @@ func (v *reviewService) makeRow(pr remoteReviewPR, files *reviewFiles, active ma
 		today = reviewToday(posted, now)
 	}
 
+	var plan reviewPlan
+	if files.control != nil {
+		plan = files.control.PRs[ref]
+	}
+	manual := (plan.Added || plan.Start || plan.Hold) && !pr.IsDraft
 	switch {
 	case pr.State != "OPEN":
 		// Local flags and even a late T3 completion cannot reopen a closed PR.
@@ -340,6 +345,27 @@ func (v *reviewService) makeRow(pr remoteReviewPR, files *reviewFiles, active ma
 		n := r.round + 1
 		row.Round = &n
 		return row, true
+	case manual && !r.skipped && (!paused || plan.Start || plan.Hold):
+		row.State = "waiting"
+		row.Since = reviewSince(requestTime)
+		row.Priority = files.priority == ref
+		if row.Priority {
+			row.rank = -1
+		}
+		row.Reason = reviewString("Waiting for a free review slot.")
+		if r.dependency != "" {
+			row.Reason = reviewString("Waiting for " + r.dependency + ".")
+		}
+		row.Actions = append(row.Actions, "skip")
+		if !paused {
+			row.Actions = append(row.Actions, "next", "order")
+		}
+	case currentRun && t.Status == "RECHECKED" && reviewToday(t.Finished*1000, now):
+		row.State = "done"
+		row.Since = reviewSince(t.Finished * 1000)
+		if r.used != nil {
+			row.Sentence = reviewString(r.used.Summary)
+		}
 	case currentRun && t.Started > 0 && t.Finished == 0 && t.Started*1000 > posted && now.Sub(time.Unix(t.Started, 0)) < 24*time.Hour:
 		row.State = "needsYou"
 		row.Reason = reviewString("stopped")

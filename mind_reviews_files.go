@@ -34,6 +34,10 @@ type reviewTiming struct {
 	Started, Finished int64
 }
 type reviewRecord struct {
+	used                                        *reviewRun
+	cancelled                                   bool
+	blocked                                     string
+	controlled                                  bool
 	receipt                                     reviewReceipt
 	timing                                      reviewTiming
 	round                                       int
@@ -44,6 +48,7 @@ type reviewRecord struct {
 	rank                                        int
 }
 type reviewFiles struct {
+	control  *reviewControl
 	records  map[string]*reviewRecord
 	ignored  map[string]bool
 	priority string
@@ -113,6 +118,23 @@ func scanReviews(cfg reviewConfig, now time.Time) (*reviewFiles, error) {
 	}
 	defer state.Close()
 	s := &reviewFiles{records: map[string]*reviewRecord{}, ignored: map[string]bool{}}
+	s.control = readControl(state)
+	if s.control != nil {
+		for ref := range s.control.PRs {
+			s.record(ref).controlled = true
+		}
+		waits, _ := fs.Glob(state.FS(), "review-waits/*")
+		for _, p := range waits {
+			ref := filepath.Base(p)
+			if !reviewRef.MatchString(ref) {
+				continue
+			}
+			reason := strings.TrimSpace(string(reviewBytes(state, p)))
+			if slices.Contains([]string{missingModel, missingLimits, limitedModel, missingCatalog}, reason) {
+				s.record(ref).blocked = reason
+			}
+		}
+	}
 	s.priority = strings.TrimSpace(string(reviewBytes(state, "priority-review")))
 	s.busy = reviewFileTime(state, "capacity-retry-teammate") != 0
 	if reviewRef.MatchString(s.priority) {
@@ -200,6 +222,12 @@ func scanReviews(cfg reviewConfig, now time.Time) (*reviewFiles, error) {
 		r.timing = t
 		if t.Finished == 0 || reviewToday(t.Finished*1000, now) || t.Status == "FAILED" {
 			r.threadID = reviewThreadID(root, ref, t.Run)
+			dir, used := reviewerReceipt(root, ref, t.Run)
+			if used != nil {
+				r.used = used
+				r.threadID = used.ThreadID
+				r.cancelled = reviewFileTime(root, dir+"cancelled") != 0
+			}
 		}
 	}
 	return s, nil
@@ -208,6 +236,17 @@ func scanReviews(cfg reviewConfig, now time.Time) (*reviewFiles, error) {
 func artifactDir(ref, run, lane string) string {
 	return lane + "/runs/" + strings.Replace(ref, "#", "-", 1) + "/" + run + "/artifacts/"
 }
+func reviewerReceipt(root *os.Root, ref, run string) (string, *reviewRun) {
+	for _, lane := range []string{"main", "legacy"} {
+		dir := artifactDir(ref, run, lane)
+		var used reviewRun
+		if json.Unmarshal(reviewBytes(root, dir+"reviewer.json"), &used) == nil && jarvisTargetID.MatchString(used.ThreadID) && used.RunID != "" {
+			return dir, &used
+		}
+	}
+	return "", nil
+}
+
 func reviewThreadID(root *os.Root, ref, run string) string {
 	for _, lane := range []string{"main", "legacy"} {
 		paths, _ := fs.Glob(root.FS(), artifactDir(ref, run, lane)+"*.t3.json")
@@ -250,7 +289,7 @@ func (a *app) activeReviews() map[string]activeReview {
 }
 
 func (r *reviewRecord) candidate(now time.Time) bool {
-	if r.paused || r.skipped || r.commentHead != "" || r.rank > 0 || r.dependency != "" {
+	if r.controlled || r.paused || r.skipped || r.commentHead != "" || r.rank > 0 || r.dependency != "" {
 		return true
 	}
 	if reviewToday(reviewStamp(r.receipt.Date), now) || reviewToday(r.timing.Finished*1000, now) || r.receipt.ReviewState == "CHANGES_REQUESTED" || r.receipt.ReviewState == "COMMENTED" && strings.HasPrefix(strings.ToLower(r.receipt.Verdict), "lgtm") {

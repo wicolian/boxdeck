@@ -115,6 +115,10 @@ func (a *app) jarvisReadback(m jarvisMatch, p jarvisAction, out *jarvisReply) {
 	} else if th := s.threads[p.target]; th == nil || th.Title != p.name || s.projects[th.Project] != m.project {
 		return
 	}
+	if p.intent != "start_agent" && a.reviewThread(p.target, p.name) {
+		out.Say = "Open Reviews to manage this reviewer."
+		return
+	}
 	p.project = m.project
 	who := p.who
 	task := p.message
@@ -204,6 +208,9 @@ func (a *app) performJarvis(ctx context.Context, p jarvisAction, out *jarvisRepl
 			return failed
 		}
 	}
+	if p.intent != "start_agent" && a.reviewThread(p.target, p.name) {
+		return "Open Reviews to manage this reviewer."
+	}
 	if p.intent == "stop_agent" {
 		if a.interruptJarvis(ctx, p) {
 			return "T3 accepted the request to interrupt that run."
@@ -248,19 +255,25 @@ func (a *app) performJarvis(ctx context.Context, p jarvisAction, out *jarvisRepl
 // The thread CLI has no interrupt command. Use T3's MCP tool with the
 // confirmed run ID, never the broader thread-wide stop or force-stop.
 func (a *app) interruptJarvis(ctx context.Context, p jarvisAction) bool {
-	endpoint, err := url.Parse(a.cfg.Jarvis.MCP)
-	if err != nil || endpoint.User != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" && endpoint.Hostname() != "localhost" && endpoint.Hostname() != "::1" || endpoint.Path != "/mcp" || a.jarvis.mcpToken == "" || p.run == "" {
+	var reply struct{ Status, ThreadID, RunID string }
+	return p.run != "" && t3Call(ctx, a.cfg.Jarvis.MCP, a.jarvis.mcpToken, "t3_thread_interrupt", object{"threadId": p.target, "runId": p.run}, &reply) &&
+		reply.Status == "interrupt_requested" && reply.ThreadID == p.target && reply.RunID == p.run
+}
+
+func t3Call(ctx context.Context, address, token, name string, args object, out any) bool {
+	endpoint, err := url.Parse(address)
+	if err != nil || endpoint.User != nil || endpoint.Scheme != "http" || endpoint.Hostname() != "127.0.0.1" && endpoint.Hostname() != "localhost" && endpoint.Hostname() != "::1" || endpoint.Path != "/mcp" || token == "" {
 		return false
 	}
 	const version = "2026-07-28"
-	const name = "t3_thread_interrupt"
+
 	meta := object{"io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientInfo": object{"name": "boxdeck", "version": "1"}, "io.modelcontextprotocol/clientCapabilities": object{}}
-	data, _ := json.Marshal(object{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": object{"_meta": meta, "name": name, "arguments": object{"threadId": p.target, "runId": p.run}}})
+	data, _ := json.Marshal(object{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": object{"_meta": meta, "name": name, "arguments": args}})
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint.String(), bytes.NewReader(data))
 	if err != nil {
 		return false
 	}
-	req.Header.Set("Authorization", "Bearer "+a.jarvis.mcpToken)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("MCP-Protocol-Version", version)
@@ -274,21 +287,22 @@ func (a *app) interruptJarvis(ctx context.Context, p jarvisAction) bool {
 	if res.StatusCode != 200 {
 		return false
 	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, 65536))
+	b, err := io.ReadAll(io.LimitReader(res.Body, 2<<20))
 	if err != nil {
 		return false
 	}
 	var result struct {
 		Result struct {
 			IsError           bool
-			StructuredContent struct{ Status, ThreadID, RunID string }
+			StructuredContent json.RawMessage
 		}
 	}
-	for _, line := range bytes.Split(b, []byte("\n")) {
-		if json.Unmarshal(bytes.TrimPrefix(line, []byte("data:")), &result) == nil {
-			r := result.Result.StructuredContent
-			return !result.Result.IsError && r.Status == "interrupt_requested" && r.ThreadID == p.target && r.RunID == p.run
+	if json.Unmarshal(b, &result) != nil {
+		for _, line := range bytes.Split(b, []byte("\n")) {
+			if bytes.HasPrefix(line, []byte("data:")) && json.Unmarshal(bytes.TrimPrefix(line, []byte("data:")), &result) == nil && result.Result.StructuredContent != nil {
+				break
+			}
 		}
 	}
-	return false
+	return !result.Result.IsError && json.Unmarshal(result.Result.StructuredContent, out) == nil
 }
