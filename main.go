@@ -38,6 +38,7 @@ var alertsCSS []byte
 var version = "dev"
 
 type app struct {
+	cleanup       *cleanupManager
 	machineReads  machineCache
 	machines      machineHistory
 	tv            *tvRegistry
@@ -96,6 +97,7 @@ func newApp(cfg config, secret []byte) *app {
 	a := &app{cfg: cfg, secret: secret, ctx: ctx, cancel: cancel, gitStatusMemo: map[string]gitStatusCache{}, mcpSessions: map[string]mcpSession{}}
 	a.tv = newTV(cfg)
 	a.mind = newMind(cfg)
+	a.cleanup = newCleanup(a)
 	a.jarvis = newJarvis(cfg, a.mind.demo)
 	a.reviews = newReviewService(cfg)
 	if a.mind.db != nil {
@@ -182,6 +184,10 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "same-origin")
 	if !safeURLPath(r.URL.Path) {
 		http.Error(w, "forbidden", 403)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, cleanupPrefix) {
+		a.cleanupAPI(w, r)
 		return
 	}
 	if a.serveJarvis(w, r) {
@@ -430,6 +436,7 @@ func serve(cfg config) error {
 		return err
 	}
 	a := newApp(cfg, secret)
+	a.cleanup.host.tmp = "/tmp"
 	if !a.mind.demo {
 		a.usage.start(a.ctx)
 	}
@@ -455,6 +462,7 @@ func serve(cfg config) error {
 	a.health.sample()
 	if !a.mind.demo {
 		go a.watchMachines()
+		go a.watchCleanup()
 	}
 	a.startAlerts()
 	a.startTerminal()

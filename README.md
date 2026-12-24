@@ -307,6 +307,12 @@ machine. Use a separate config and port for a demo.
 `boxdeck token new --read-only tv` for a [status client](./API.md#read-only-tokens).
 Mind hides thread titles on TVs by default.
 
+[Local disk cleanup](./API.md#local-disk-cleanup) lets a signed-in owner
+preview selected items and review the measured free-space change. Automatic
+changes start off. Scheduled low-space checks record dry runs until enabled.
+Volumes, tagged images and unfamiliar cache folders always require separate
+confirmation.
+
 See [Jarvis voice and iPhone Shortcut setup](docs/jarvis.md) for spoken answers,
 opt-in announcements and confirmed T3 actions.
 

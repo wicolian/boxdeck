@@ -152,6 +152,94 @@ request uses the target's `local` path with its existing bearer and a two-second
 timeout. Summary requests add `?summary=1` to avoid transferring the full list.
 These routes accept reads only. Never send a remote PID to the local stop route.
 
+### Local disk cleanup
+
+All routes below require the signed-in owner browser cookie on the local
+deck. Bearer tokens, Basic auth, paired TVs, voice, Shortcuts and demo mode
+cannot use them. The MCP server has no cleanup tools. Send same-origin JSON.
+The server chooses the targets and commands. It rejects paths and commands
+in request bodies.
+
+| Request | Result |
+|---|---|
+| `GET /api/mind/cleanup/preview` | A single-use preview with `id`, `t`, `expiresAt`, `machine`, `freeBytes`, `totalBytes`, `smallCacheCount` and `items`. The scan has a 15-second budget, with at most three seconds per folder walk. The five-minute lifetime begins when the scan finishes. |
+| `POST /api/mind/cleanup/run` | Submit `{"previewId":"…","itemIds":["…"]}` to act on the selected items. Returns one run. Refresh after every run or a 409 response. |
+| `GET /api/mind/cleanup/history` | The most recent 100 runs in `runs`, newest first. |
+| `GET /api/mind/cleanup/auto` | The saved `enabled` boolean. |
+| `PUT /api/mind/cleanup/auto` | Submit `{"enabled":false}` to turn off automatic changes. Returns the saved setting. |
+
+Each item has an opaque ID, a name, `bytes`, `why`, `tier`, `lastUsed`,
+`eligible` and a `reason` when blocked. Null means unknown. Folder times
+estimate activity from file metadata. Sizes are estimates, which can include
+shared files and layers. The pnpm store total includes packages still in use.
+The scan prioritizes likely large caches using a short directory sample.
+It measures blocked folders too, within the same budget. A cache with
+`sizePending: true` has no complete size and cannot be selected. The preview
+omits measured tier 3 caches smaller than 50 MB and reports their number as
+`smallCacheCount`. Fixed tier 1 caches always retain their rows when present.
+
+Each run reports `id`, `at`, `source` (button or auto), `dryRun`, `freeBefore`,
+`freeAfter`, `freedBytes` and item results. Status is `removed`, `stopped`,
+`skipped` or `wouldRemove`. Check the reason on skipped items. Freed bytes are
+the nonnegative change in available space on the home filesystem, which other
+activity may affect. Only one operation can run at a time. The server checks
+each target again before acting and skips changed or unverifiable items.
+
+Automatic changes start **off**. Under disk pressure the server records a
+dry run at most once per day while disabled. There is no startup sweep.
+A dry run waits while Linux IO pressure (some avg60) exceeds 20%. The server
+checks every five minutes, runs enabled cleanup at most once per hour
+and stops at 15% free. A run that changes something
+raises one alert through the existing delivery settings.
+
+- Below 10% free, tier 1 considers the local Docker builder cache when idle,
+  unused dangling images and fixed Go, npm and pnpm caches. Package tools
+  perform the cleanup.
+- Below 5% free, tier 2 also checks linked Git worktrees and orphaned
+  development servers or headless browsers. Worktrees need a matching
+  merged GitHub head, no open PR, a clean checkout,
+  no open T3 thread and an idle checkout. Git removes the checkout without
+  force and leaves the branch alone. A process needs a finished T3 run,
+  explicit run and thread markers, a missing parent and age over two hours.
+  Linux checks the start counter and sends only SIGTERM using a pidfd.
+- Tier 3 is always manual. Unused tagged images, unused local volumes and
+  large unknown cache folders require an individual confirmation. Send just
+  one item and add `confirmId` matching that item ID. A volume may contain
+  the only copy of a database. Inspect it and verify backups first.
+
+The tier 2 **Old builds of** row has `buttonOnly: true`. Submit its ID in
+`itemIds` for a manual run. Its `members` show the tags included and cannot
+be submitted separately. Automatic runs and dry runs exclude these groups.
+An image must be over 72 hours old. Each tag must have three newer, distinct
+builds in its exact repository. A `latest` tag protects the whole image.
+Running and stopped containers protect their images and ancestors. Boxdeck
+checks each tag again and asks Docker to remove it without force or parent
+pruning. The result reports how many tags were removed.
+
+A folder is in use if any file changed within 24 hours or a process references
+it in its working directory, executable, open files, arguments or environment.
+Unreadable owner processes block folder cleanup except for permission
+denials on verified systemd user helpers, SSH session helpers and key agents.
+Their command lines still protect referenced paths. Go must be idle.
+npm and pnpm writers and the pnpm store server block cache cleanup.
+For exec, dlx and npx launchers, the guard treats the first ten minutes
+and unknown ages as possible installations. With an npm reader present
+Boxdeck uses cache verification instead of clearing the cache. Managed
+cache roots must remain stable. Package tools handle their internal links. Other folders retain full fingerprints. Git permits ignored files only
+inside node_modules, dist, .next, .turbo, target or coverage and blocks secrets
+such as .env. Cleanup skips protected folders, profiles and unverified paths.
+Tier 3 image groups require confirmation of one member ID at a time.
+Their group IDs cannot authorize deletion. Filesystem and process actions require Linux. The
+server never attempts to free memory by stopping a high-memory process.
+
+The **Finished proofs and scratch folders** group is for inspection only.
+On Linux, name a temporary folder with a proof or scratch segment and a
+`pidNNN` segment, or record the owner PID in `.owner-pid`, `.owner.pid` or
+`owner.pid`. Only owner folders older than a day with a verifiably gone
+owner, no process references, no recent files, no private profiles and no
+uncommitted or unpushed Git work can appear. Missing evidence excludes the
+folder. Neither the group nor its members can be submitted to the run route.
+
 ### Pair a TV
 
 Use HTTPS and same-origin JSON requests. Only the first two routes are public.
