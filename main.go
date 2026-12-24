@@ -509,10 +509,22 @@ func serve(cfg config) error {
 			}
 		}
 	}()
+	web, webApp, err := a.webListener()
+	if err != nil {
+		for _, l := range listeners {
+			l.Close()
+		}
+		return err
+	}
+	if web != nil {
+		listeners = append(listeners, web)
+	}
 	errors := make(chan error, len(listeners))
 	for i, l := range listeners {
 		var handler http.Handler = a
-		if i > 0 {
+		if l == web {
+			handler = webApp
+		} else if i > 0 {
 			handler = http.HandlerFunc(a.oldFiles)
 		}
 		srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
