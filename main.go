@@ -42,6 +42,7 @@ type app struct {
 	tv            *tvRegistry
 	mind          *mindService
 	jarvis        *jarvisService
+	reviews       *reviewService
 	cfg           config
 	secret        []byte
 	ctx           context.Context
@@ -95,6 +96,7 @@ func newApp(cfg config, secret []byte) *app {
 	a.tv = newTV(cfg)
 	a.mind = newMind(cfg)
 	a.jarvis = newJarvis(cfg, a.mind.demo)
+	a.reviews = newReviewService(cfg)
 	if a.mind.db != nil {
 		context.AfterFunc(ctx, func() { a.mind.db.Close() })
 	}
@@ -182,6 +184,9 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.serveJarvis(w, r) {
+		return
+	}
+	if a.serveReviews(w, r) {
 		return
 	}
 	if a.serveTV(w, r) {
