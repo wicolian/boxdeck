@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,7 +83,11 @@ func (a *app) sampleMachines(ctx context.Context) {
 	h := &a.machines
 	health, _ := a.health.snapshot()
 	failed := -1
-	if out := command(ctx, 2*time.Second, "systemctl", "list-units", "--type=service", "--state=failed", "--plain", "--no-pager"); out != "" {
+	if runtime.GOOS == "darwin" {
+		if services := a.machineFailures(ctx); services != nil {
+			failed = len(services)
+		}
+	} else if out := command(ctx, 2*time.Second, "systemctl", "list-units", "--type=service", "--state=failed", "--plain", "--no-pager"); out != "" {
 		failed = strings.Count(out, ".service ")
 	}
 	h.record(a.cfg.Host, true, 0, health, failed)

@@ -54,3 +54,52 @@ func demoLive(s *mindSnapshot, now time.Time) ([]object, []object) {
 	}
 	return agents, needs
 }
+
+func demoMachine(id, name, platform string) machineDetail {
+	const gib = uint64(1 << 30)
+	m := machineSummary{ID: id, Name: name, OS: &platform, Online: true, Measured: true,
+		Cores: observed(8), CPU: observed(28.5), MemUsed: observed(18 * gib), MemTotal: observed(32 * gib),
+		DiskUsed: observed(248 * gib), DiskTotal: observed(512 * gib), Uptime: observed(84500.0),
+		NetRX: observed(140000.0), NetTX: observed(36000.0)}
+	d := machineDetail{T: time.Now().UnixMilli(), Machine: m, Failed: []string{}, Containers: []machineContainer{{"db1", "orchid-db", "running"}}}
+	n := 64
+	if id != "local" {
+		d.Machine.CPU = observed(6.0)
+		d.Machine.DiskUsed = observed(481 * gib)
+		d.Failed = []string{"backup.service"}
+		n = 32
+	}
+	for i := range n {
+		p := machineProcess{PID: 101 + i, Name: observed("worker"), Kind: "other", Mem: observed(int64(250-i*3) << 20), CPU: observed(float64((i * 7) % 5)), Age: observed(float64(3700 - i*15)), Start: observed(uint64(8000100 + i*1500))}
+		switch {
+		case i < 5 && id == "local":
+			p.Kind = "agent"
+			p.Name = observed([]string{"codex", "claude"}[i%2])
+			p.Thread = observed(fmt.Sprint("t", i))
+			p.Folder = observed([]string{"Atlas", "Orchid", "Clover", "Comet", "Grove"}[i])
+			p.CPU = observed(float64(23 - i*3))
+		case i == 5:
+			p.Kind = "server"
+			p.Name = observed("node")
+			d.Ports = []machinePort{{3000, "tcp", observed(p.PID), p.Name}}
+		case i == 6:
+			p.Kind = "browser"
+			p.Name = observed("chromium")
+			p.Mem = observed(int64(1200 << 20))
+		case i == 7:
+			p.Kind = "container"
+			p.Name = observed("postgres")
+		}
+		d.Processes = append(d.Processes, p)
+	}
+	d.summarize()
+	return d
+}
+func demoPeers() []*machinePeer {
+	remote := demoMachine("notebook", "Notebook", "darwin")
+	return []*machinePeer{
+		{base: remote.Machine, demo: &remote},
+		{base: machineSummary{ID: "phone", Name: "Phone", OS: observed("ios"), Online: true}},
+		{base: machineSummary{ID: "tv", Name: "TV", OS: observed("android"), LastSeen: observed(time.Now().Add(-12 * time.Minute).UnixMilli())}},
+	}
+}

@@ -14,9 +14,10 @@ import (
 )
 
 type boxConfig struct {
-	Name  string `json:"name"`
-	URL   string `json:"url"`
-	Token string `json:"token"`
+	SummaryOnly bool   `json:"summaryOnly,omitempty"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Token       string `json:"token"`
 }
 
 type boxCard struct {
@@ -164,7 +165,7 @@ func collectionLength(value any) int {
 
 func (a *app) fetchBox(ctx context.Context, cfg boxConfig) boxCard {
 	card := a.readBox(ctx, cfg)
-	if card.OK {
+	if card.OK && !cfg.SummaryOnly {
 		if usage, usageErr := fetchRemoteUsage(ctx, cfg, 30); usageErr == nil {
 			card.Usage = boxUsageFromResponse(usage)
 		}
@@ -184,7 +185,15 @@ func (a *app) readBox(ctx context.Context, cfg boxConfig) boxCard {
 		Agents []json.RawMessage `json:"agents"`
 		Ports  []json.RawMessage `json:"ports"`
 	}
-	if err == nil {
+	if cfg.SummaryOnly {
+		start := time.Now()
+		var d machineDetail
+		d, err = readPeerTotals(requestCtx, cfg)
+		card.Latency = float64(time.Since(start).Microseconds()) / 1000
+		if err == nil {
+			state.Health = peerHealth(d.Machine)
+		}
+	} else if err == nil {
 		start := time.Now()
 		response, requestErr := (&http.Client{}).Do(req)
 		if requestErr == nil {

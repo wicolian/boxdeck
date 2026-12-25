@@ -26,6 +26,8 @@ type procStat struct {
 	RSS          int64
 }
 type procInfo struct {
+	cpuMeasured bool
+
 	PID   int      `json:"pid"`
 	Name  string   `json:"name"`
 	CPU   float64  `json:"cpu"`
@@ -39,6 +41,8 @@ type procInfo struct {
 	args  string
 }
 type liveMetrics struct {
+	cpuMeasured, netMeasured, memMeasured, procsMeasured bool
+
 	Time         int64      `json:"time"`
 	CPU          float64    `json:"cpu"`
 	Cores        []float64  `json:"cores"`
@@ -184,11 +188,14 @@ func (s *procSampler) wholeDisk(name string) bool {
 	return err == nil
 }
 func (s *procSampler) sample(now time.Time) liveMetrics {
+	return s.sampleMode(context.Background(), now, false)
+}
+func (s *procSampler) sampleMode(ctx context.Context, now time.Time, totalsOnly bool) liveMetrics {
 	m := liveMetrics{Time: now.UnixMilli(), Cores: []float64{}, Load: []float64{0, 0, 0}, TopCPU: []procInfo{}, TopMem: []procInfo{}}
 	cpus := parseCPUs(readFile(filepath.Join(s.root, "stat")))
 	m.Available = len(cpus) > 0
 	if !m.Available && runtime.GOOS == "darwin" {
-		return s.sampleDarwin(now)
+		return s.sampleDarwin(ctx, now, totalsOnly)
 	}
 	if !m.Available {
 		s.at = now
@@ -200,6 +207,7 @@ func (s *procSampler) sample(now time.Time) liveMetrics {
 		seconds = 0
 	}
 	if prev, ok := s.prevCPU["cpu"]; ok {
+		m.cpuMeasured = cpus["cpu"].Total > prev.Total
 		m.CPU = cpuUsage(cpus["cpu"], prev)
 	}
 	names := []string{}
@@ -225,6 +233,7 @@ func (s *procSampler) sample(now time.Time) liveMetrics {
 		}
 	}
 	m.MemTotal = mem["MemTotal"]
+	_, m.memMeasured = mem["MemAvailable"]
 	m.MemUsed = delta(m.MemTotal, mem["MemAvailable"])
 	m.SwapTotal = mem["SwapTotal"]
 	m.SwapUsed = delta(m.SwapTotal, mem["SwapFree"])
@@ -239,11 +248,17 @@ func (s *procSampler) sample(now time.Time) liveMetrics {
 	}
 	netNow := parseNet(readFile(filepath.Join(s.root, "net/dev")))
 	diskNow := parseDisk(readFile(filepath.Join(s.root, "diskstats")), s.wholeDisk)
+	m.netMeasured = networkMeasured(netNow, s.prevNet, seconds)
 	m.NetRX, m.NetTX = ioRates(netNow, s.prevNet, seconds)
 	m.DiskRead, m.DiskWrite = ioRates(diskNow, s.prevDisk, seconds)
+	if totalsOnly {
+		s.prevCPU, s.prevNet, s.prevDisk, s.at = cpus, netNow, diskNow, now
+		return m
+	}
 	processes := map[int]procStat{}
 	all := []procInfo{}
-	entries, _ := os.ReadDir(s.root)
+	entries, readErr := os.ReadDir(s.root)
+	m.procsMeasured = readErr == nil
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
 		if err != nil || pid < 1 || !entry.IsDir() {
@@ -281,10 +296,12 @@ func (s *procSampler) sample(now time.Time) liveMetrics {
 			s.metadata[pid] = meta
 		}
 		cpu := float64(0)
-		if prev, ok := s.prevProc[pid]; ok && prev.Start == p.Start && seconds > 0 {
+		prev, ok := s.prevProc[pid]
+		measured := ok && prev.Start == p.Start && seconds > 0 && p.Ticks >= prev.Ticks
+		if measured {
 			cpu = 100 * float64(delta(p.Ticks, prev.Ticks)) / (seconds * 100)
 		} // Linux USER_HZ is 100 on supported amd64/arm64.
-		all = append(all, procInfo{PID: pid, Name: p.Name, CPU: math.Round(cpu*10) / 10, Mem: rss, Age: max(0, m.Uptime-float64(p.Start)/100), User: meta.user, CWD: meta.cwd, Tags: []string{}, Start: p.Start, ppid: p.PPID, args: meta.args})
+		all = append(all, procInfo{cpuMeasured: measured, PID: pid, Name: p.Name, CPU: math.Round(cpu*10) / 10, Mem: rss, Age: max(0, m.Uptime-float64(p.Start)/100), User: meta.user, CWD: meta.cwd, Tags: []string{}, Start: p.Start, ppid: p.PPID, args: meta.args})
 	}
 	for pid := range s.metadata {
 		if _, ok := processes[pid]; !ok {
@@ -303,17 +320,29 @@ func (s *procSampler) sample(now time.Time) liveMetrics {
 // figures are not available without a kernel call, so Cores stays empty and the view shows
 // the whole machine number. Working directories are resolved for the top lists only, with
 // one lsof call, and cached for ten seconds.
-func (s *procSampler) sampleDarwin(now time.Time) liveMetrics {
-	ctx := context.Background()
+func (s *procSampler) sampleDarwin(ctx context.Context, now time.Time, totalsOnly bool) liveMetrics {
 	m := liveMetrics{Time: now.UnixMilli(), Cores: []float64{}, CoreCount: runtime.NumCPU(), Load: []float64{0, 0, 0}, TopCPU: []procInfo{}, TopMem: []procInfo{}, Available: true}
 	seconds := now.Sub(s.at).Seconds()
 	if s.at.IsZero() {
 		seconds = 0
 	}
-	rows := darwinProcesses(ctx)
+	var rows []darwinProcess
+	if totalsOnly {
+		for _, v := range strings.Fields(sh(ctx, "ps", "-A", "-o", "%cpu=")) {
+			if cpu, e := strconv.ParseFloat(v, 64); e == nil {
+				rows = append(rows, darwinProcess{CPU: cpu})
+			}
+		}
+	} else {
+		rows = darwinProcesses(ctx)
+	}
+	m.cpuMeasured = len(rows) > 0
+	m.procsMeasured = len(rows) > 0
 	m.CPU = darwinCPUPercent(rows, runtime.NumCPU())
 	m.MemTotal = uint64(number(strings.TrimSpace(sh(ctx, "sysctl", "-n", "hw.memsize"))))
-	_, available := parseVMStat(sh(ctx, "vm_stat"))
+	vm := sh(ctx, "vm_stat")
+	m.memMeasured = strings.Contains(vm, "Pages free:")
+	_, available := parseVMStat(vm)
 	m.MemUsed = delta(m.MemTotal, uint64(available))
 	swapTotal, swapUsed, _ := parseSwapUsage(sh(ctx, "sysctl", "-n", "vm.swapusage"))
 	m.SwapTotal, m.SwapUsed = uint64(swapTotal), uint64(swapUsed)
@@ -327,12 +356,17 @@ func (s *procSampler) sampleDarwin(now time.Time) liveMetrics {
 		m.Uptime = float64(now.Unix() - boot)
 	}
 	netNow := parseNetstatIB(sh(ctx, "netstat", "-ibn"))
+	m.netMeasured = networkMeasured(netNow, s.prevNet, seconds)
 	m.NetRX, m.NetTX = ioRates(netNow, s.prevNet, seconds)
+	if totalsOnly {
+		s.prevNet, s.at = netNow, now
+		return m
+	}
 	all := make([]procInfo, 0, len(rows))
 	live := map[int]bool{}
 	for _, row := range rows {
 		live[row.PID] = true
-		all = append(all, procInfo{PID: row.PID, Name: darwinProcessName(row.Args), CPU: math.Round(row.CPU*10) / 10, Mem: row.RSS, Age: float64(row.Secs), User: row.User, Tags: []string{}, Start: row.Start, ppid: row.PPID, args: row.Args})
+		all = append(all, procInfo{cpuMeasured: true, PID: row.PID, Name: darwinProcessName(row.Args), CPU: math.Round(row.CPU*10) / 10, Mem: row.RSS, Age: float64(row.Secs), User: row.User, Tags: []string{}, Start: row.Start, ppid: row.PPID, args: row.Args})
 	}
 	top := append(sortedProcs(all, "cpu", 8), sortedProcs(all, "mem", 8)...)
 	missing := []int{}

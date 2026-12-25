@@ -222,6 +222,9 @@ func (a *app) serveTV(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
 	if (r.Method == "GET" || r.Method == "HEAD") && r.Header.Get("Upgrade") == "" {
 		switch path {
+		case machinePath:
+			a.machineReadsAPI(w, r, true)
+			return true
 		case "/api/mind", "/api/mind/live", "/api/events", "/api/history", "/api/cost", "/api/limits", "/api/ontology":
 			a.mindAPI(w, r, hidden)
 			return true

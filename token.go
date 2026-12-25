@@ -187,6 +187,9 @@ func tokenCommandWithConfig(cfg *config, args []string) error {
 				label = arg
 			}
 		}
+		if cfg.PeerOnly && !readOnly {
+			return fmt.Errorf("peerOnly requires --read-only")
+		}
 		prefix := "bd_"
 		if readOnly {
 			prefix = readOnlyTokenPrefix
