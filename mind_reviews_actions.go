@@ -17,10 +17,17 @@ import (
 )
 
 type reviewCommand struct {
-	Head    string   `json:"head"`
-	Confirm bool     `json:"confirm"`
-	Note    string   `json:"note"`
-	IDs     []string `json:"ids"`
+	Head      string            `json:"head"`
+	Confirm   bool              `json:"confirm"`
+	Note      string            `json:"note"`
+	Settings  *reviewerSettings `json:"settings"`
+	Automatic *bool             `json:"automatic"`
+	Clear     bool              `json:"clear"`
+	Repo      string            `json:"repo"`
+	URL       string            `json:"url"`
+	ThreadID  string            `json:"threadId"`
+	RunID     string            `json:"runId"`
+	IDs       []string          `json:"ids"`
 }
 
 func (a *app) reviewAction(w http.ResponseWriter, r *http.Request, path string) {
@@ -35,6 +42,10 @@ func (a *app) reviewAction(w http.ResponseWriter, r *http.Request, path string) 
 	id, action, _ := strings.Cut(path, "/")
 	ids := []string{id}
 	switch {
+	case path == "settings" || path == "automatic" || path == "add":
+		action = path
+		ids = nil
+	case slices.Contains([]string{"start", "hold", "release", "edit", "message", "stop", "restart"}, action):
 	case path == "order":
 		action = "order"
 		ids = body.IDs
@@ -83,6 +94,34 @@ func (a *app) reviewAction(w http.ResponseWriter, r *http.Request, path string) 
 		refs = append(refs, row.ref)
 	}
 	service.next = time.Time{}
+	if !slices.Contains([]string{"approve", "order", "next", "resume", "skip"}, action) {
+		row := current[id]
+		if fresh.Automatic == nil {
+			jsonReply(w, 409, object{"error": "Connect the queue controls first."})
+			return
+		}
+		if action == "add" {
+			if time.Now().Before(service.limitedUntil) {
+				jsonReply(w, 503, object{"error": "Wait for GitHub to reconnect."})
+				return
+			}
+			row.ref = service.verifyLink(r.Context(), body.URL)
+			if row.ref == "" {
+				jsonReply(w, 400, object{"error": "Paste an open, ready PR from your organization."})
+				return
+			}
+			if x, ok := current[strings.Replace(row.ref, "#", "-", 1)]; ok {
+				jsonReply(w, 409, object{"error": "This PR is already listed. Open it to manage the review.", "id": x.ID})
+				return
+			}
+		}
+		if err := service.controlAction(r.Context(), action, row, body); err != nil {
+			jsonReply(w, 409, object{"error": err.Error()})
+			return
+		}
+		jsonReply(w, 200, object{"ok": true})
+		return
+	}
 	if action == "approve" {
 		row := current[id]
 		verified, stored := service.approve(r.Context(), row, body)

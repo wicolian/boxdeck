@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -20,6 +21,8 @@ type reviewConfig struct {
 	State   string `json:"state"`
 	Org     string `json:"org"`
 	Login   string `json:"login"`
+	MCP     string `json:"t3McpUrl,omitempty"`
+	MCPEnv  string `json:"t3McpEnv,omitempty"`
 	Watcher string `json:"watcher,omitempty"`
 }
 
@@ -33,43 +36,48 @@ type reviewFinding struct {
 	Text     string  `json:"text"`
 }
 type reviewRow struct {
-	ID               string          `json:"id"`
-	Repo             string          `json:"repo"`
-	Number           int             `json:"number"`
-	URL              string          `json:"url"`
-	Title            *string         `json:"title"`
-	RequestedBy      *string         `json:"requestedBy"`
-	Author           *string         `json:"author"`
-	State            string          `json:"state"`
-	Since            *int64          `json:"since"`
-	Head             *string         `json:"head"`
-	HeadPushedAt     *int64          `json:"headPushedAt"`
-	Round            *int            `json:"round"`
-	Verdict          *string         `json:"verdict"`
-	Sentence         *string         `json:"sentence"`
-	Findings         []reviewFinding `json:"findings"`
-	ThreadID         *string         `json:"threadId"`
-	Reason           *string         `json:"reason"`
-	PRState          string          `json:"prState"`
-	Draft            bool            `json:"draft"`
-	Priority         bool            `json:"priority"`
-	ApprovalEligible bool            `json:"approvalEligible"`
-	Actions          []string        `json:"actions"`
+	ID               string           `json:"id"`
+	Repo             string           `json:"repo"`
+	Number           int              `json:"number"`
+	URL              string           `json:"url"`
+	Title            *string          `json:"title"`
+	RequestedBy      *string          `json:"requestedBy"`
+	Author           *string          `json:"author"`
+	State            string           `json:"state"`
+	Since            *int64           `json:"since"`
+	Head             *string          `json:"head"`
+	HeadPushedAt     *int64           `json:"headPushedAt"`
+	Round            *int             `json:"round"`
+	Verdict          *string          `json:"verdict"`
+	Sentence         *string          `json:"sentence"`
+	Findings         []reviewFinding  `json:"findings"`
+	ThreadID         *string          `json:"threadId"`
+	Reason           *string          `json:"reason"`
+	PRState          string           `json:"prState"`
+	Draft            bool             `json:"draft"`
+	Priority         bool             `json:"priority"`
+	ApprovalEligible bool             `json:"approvalEligible"`
+	Actions          []string         `json:"actions"`
+	Changes          reviewerSettings `json:"changes,omitzero"`
+	Plan             *reviewPlan      `json:"plan,omitempty"`
+	Used             *reviewRun       `json:"used,omitempty"`
 	base, ref        string
 	rank             int
 }
 type reviewList struct {
-	T       int64       `json:"t"`
-	Enabled bool        `json:"enabled"`
-	Checked *int64      `json:"checkedAt"`
-	Stale   bool        `json:"stale"`
-	Running *bool       `json:"reviewerRunning"`
-	Needs   *int        `json:"needsYou"`
-	Reviews []reviewRow `json:"reviews"`
+	Automatic *bool       `json:"automatic,omitempty"`
+	T         int64       `json:"t"`
+	Enabled   bool        `json:"enabled"`
+	Checked   *int64      `json:"checkedAt"`
+	Stale     bool        `json:"stale"`
+	Running   *bool       `json:"reviewerRunning"`
+	Needs     *int        `json:"needsYou"`
+	Reviews   []reviewRow `json:"reviews"`
 }
 type reviewService struct {
 	mu           sync.Mutex
 	cfg          reviewConfig
+	token        string
 	run          reviewRunner
 	cached       reviewList
 	next         time.Time
@@ -87,7 +95,7 @@ func newReviewService(cfg config) *reviewService {
 	if c.Watcher == "" {
 		c.Watcher = "pr-review-watch"
 	}
-	return &reviewService{cfg: c, run: reviewGH}
+	return &reviewService{cfg: c, run: reviewGH, token: jarvisKey(cfg.home, c.MCPEnv, "T3_MCP_TOKEN")}
 }
 func (c reviewConfig) enabled() bool {
 	return filepath.IsAbs(c.Root) && filepath.IsAbs(c.State) && reviewSlug.MatchString(c.Org) && reviewSlug.MatchString(c.Login)
@@ -147,6 +155,10 @@ func (a *app) serveReviews(w http.ResponseWriter, r *http.Request) bool {
 		jsonReply(w, 403, object{"error": "Open the deck and try again."})
 		return true
 	}
+	if !owner && path == reviewsPath+"/settings" {
+		jsonReply(w, 403, object{"error": "Sign in as the owner to manage reviews."})
+		return true
+	}
 	if a.unknownDeckCredential(r) || read && !owner && !tv && r.Header.Get("Authorization") == "" {
 		jsonReply(w, 401, object{"error": "Sign in again."})
 		return true
@@ -166,6 +178,10 @@ func (a *app) serveReviews(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		a.reviewAction(w, r, tail)
+		return true
+	}
+	if tail == "settings" && owner {
+		a.reviewSettingsPage(w, r)
 		return true
 	}
 	data := a.reviewSnapshot(r.Context())
@@ -235,11 +251,19 @@ func (a *app) readReviews(ctx context.Context, force bool) reviewList {
 	}
 	running := v.watcher.get(3*time.Second, func() *bool { return reviewWatcher(ctx, v.cfg.Watcher) })
 	if now.Before(v.limitedUntil) && (force || v.next.IsZero()) {
-		return staleReviews(v.cached, running, now)
+		return v.stale(running, now)
 	}
 	if now.Before(v.next) && (!force || v.failures > 0) {
 		if v.cached.Stale {
-			return staleReviews(v.cached, running, now)
+			return v.stale(running, now)
+		}
+		// A launch or completed stop can change locally during the GitHub TTL.
+		if v.local.control != nil {
+			local, err := scanReviews(v.cfg, now)
+			if err != nil {
+				return v.stale(running, now)
+			}
+			v.local = local
 		}
 		return a.reviewRows(v.local, v.remote, v.cached.Checked, running, now)
 	}
@@ -247,7 +271,8 @@ func (a *app) readReviews(ctx context.Context, force bool) reviewList {
 	var prs []remoteReviewPR
 	var retry time.Time
 	if err == nil {
-		prs, retry, err = v.readGitHub(ctx, local)
+		// The result is shared. One closed page is not a GitHub failure.
+		prs, retry, err = v.readGitHub(context.WithoutCancel(ctx), local)
 	}
 	if retry.After(now) {
 		v.limitedUntil = retry
@@ -259,7 +284,7 @@ func (a *app) readReviews(ctx context.Context, force bool) reviewList {
 			v.next = retry
 		}
 		v.cached.Stale = true
-		return staleReviews(v.cached, running, now)
+		return v.stale(running, now)
 	}
 	v.failures = 0
 	v.next = now.Add(time.Minute)
@@ -269,6 +294,19 @@ func (a *app) readReviews(ctx context.Context, force bool) reviewList {
 	v.local, v.remote = local, prs
 	v.cached = a.reviewRows(local, prs, reviewSince(now.UnixMilli()), running, now)
 	return v.cached
+}
+
+// The switch is saved here, so show its current value even without GitHub.
+func (v *reviewService) stale(running *bool, now time.Time) reviewList {
+	data := staleReviews(v.cached, running, now)
+	if state, err := os.OpenRoot(v.cfg.State); err == nil {
+		defer state.Close()
+		data.Automatic = nil
+		if c := readControl(state); c != nil {
+			data.Automatic = &c.Automatic
+		}
+	}
+	return data
 }
 
 func staleReviews(data reviewList, running *bool, now time.Time) reviewList {
@@ -286,9 +324,13 @@ func staleReviews(data reviewList, running *bool, now time.Time) reviewList {
 
 func (a *app) reviewRows(local *reviewFiles, prs []remoteReviewPR, checked *int64, running *bool, now time.Time) reviewList {
 	data := reviewList{T: now.UnixMilli(), Checked: checked, Enabled: true, Running: running, Reviews: []reviewRow{}}
+	if local.control != nil {
+		data.Automatic = &local.control.Automatic
+	}
 	active := a.activeReviews()
 	for _, pr := range prs {
 		if row, show := a.reviews.makeRow(pr, local, active, now); show {
+			a.reviews.addControls(&row, local)
 			row.ApprovalEligible = slices.Contains(row.Actions, "approve")
 			data.Reviews = append(data.Reviews, row)
 		}

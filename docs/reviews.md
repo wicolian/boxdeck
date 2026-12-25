@@ -29,3 +29,21 @@ Use same-origin JSON POSTs with a verified owner browser session. Basic credenti
 - `/api/mind/reviews/order` takes `ids`, an ordered array of 1 to 35 distinct eligible waiting ids. A successful save clears the previous priority.
 
 Refresh after success. A 409 means the queue changed or is busy. A 503 means a fresh answer or approval could not be verified. There is no merge operation. With `BOXDECK_DEMO=1`, only invented data is returned. GitHub and the real state directories are unused.
+
+## Queue controls
+
+These controls require a compatible watcher. Install its adapter before enabling them. Set `reviews.t3McpUrl` to the local HTTP MCP endpoint and `reviews.t3McpEnv` to a private file with the authorized `T3_MCP_TOKEN`. The service and watcher must see the same T3 instance and CLI. Keep the review directories, token file and run artifacts private. They contain the owner's notes.
+
+T3's `/mcp` endpoint rejects bearer tokens from `t3 auth session issue` and requires an OAuth token from T3's MCP approval page using the authorization code flow with PKCE. In a signed-in browser, the owner must approve the `orchestration:read` and `orchestration:operate` scopes and select **Full access** to steer full-access reviewers.
+
+The adapter initializes `review-control.json` in the configured state directory with version 1, `automatic` set to true, a verified `defaults` selection and empty `repos` and `prs` objects. Missing or malformed configuration leaves the legacy reviewer in charge. Removing this file can therefore restore automatic review. To pause automatic starts, use **Automatic off**.
+
+- **Automatic off** keeps showing requests and lets active reviews finish. Choose **Start review** on an individual request. Holds survive a change of automatic mode. Queue order and priority do not bypass capacity, dependencies or holds.
+- **Reviewer settings** sets the account, model, effort, depth and standing note. A repository can have its own defaults. The queue note, repository note and PR context are combined in that order. Each note or message is limited to 2,000 characters. Keep secrets out of notes.
+- **Review options** changes one PR across commits. Choose **Use default** and save to clear its overrides. Open **Queue position and holds** to move a request. **Add PR** verifies an open, ready GitHub PR in the configured organization.
+- **Message reviewer** steers the active run. **Stop** blocks the draft from posting and puts the PR on hold. **Restart** queues a replacement with the selected settings once the original run ends. Once posting has begun the stop is refused. Check the thread before retrying an unconfirmed action.
+- **Review again** also works for a paused round or the same commit. A private assessment of an already reviewed head does not post another GitHub review. The previous GitHub verdict remains separate from that assessment. Approval still requires its own commit confirmation.
+
+The owner-only settings endpoint returns available models from T3, advertised effort values and account availability. Use `GET /api/mind/reviews/settings?search=...` to find models outside the initial list. The watcher can run `boxdeck review-models MODEL` with the same configuration to recheck a selection at launch. A missing account, unavailable choice, unknown limit or exhausted quota leaves the request waiting. There is no model fallback.
+
+Queue POSTs accept `/automatic` with a boolean `automatic`, `/add` with `url`, and `/settings` with `settings` and optional `repo`. A setting has `provider`, `model`, `effort`, optional `depth` (empty, `quick`, `deep`, `local`) and optional `note`. Use a repository name and `clear: true` to remove its default. On a row, `/edit` and `/start` take the full `head` and only the overrides in `settings`. An empty settings object restores defaults. `/hold` and `/release` take an empty object. Supply the displayed `threadId` and `runId` for `/message` with `note`, `/stop` with `confirm: true`, or `/restart` with confirmation, head and settings. Only launch receipts from the compatible runner enable live actions. A matching thread title alone never authorizes control.
