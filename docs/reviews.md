@@ -34,6 +34,8 @@ Refresh after success. A 409 means the queue changed or is busy. A 503 means a f
 
 These controls require a compatible watcher. Install its adapter before enabling them. Set `reviews.t3McpUrl` to the local HTTP MCP endpoint and `reviews.t3McpEnv` to a private file with the authorized `T3_MCP_TOKEN`. The service and watcher must see the same T3 instance and CLI. Keep the review directories, token file and run artifacts private. They contain the owner's notes.
 
+T3's `/mcp` endpoint rejects bearer tokens from `t3 auth session issue` and requires an OAuth token from T3's MCP approval page using the authorization code flow with PKCE. In a signed-in browser, the owner must approve the `orchestration:read` and `orchestration:operate` scopes and select **Full access** to steer full-access reviewers.
+
 The adapter initializes `review-control.json` in the configured state directory with version 1, `automatic` set to true, a verified `defaults` selection and empty `repos` and `prs` objects. Missing or malformed configuration leaves the legacy reviewer in charge. Removing this file can therefore restore automatic review. To pause automatic starts, use **Automatic off**.
 
 - **Automatic off** keeps showing requests and lets active reviews finish. Choose **Start review** on an individual request. Holds survive a change of automatic mode. Queue order and priority do not bypass capacity, dependencies or holds.
