@@ -42,7 +42,7 @@
     if (app.running) return targetHTML(app, 'Open');
     if (app.detected && app.canStart) return '<button class="apps-primary" data-app-action="start" data-app-id="' + esc(app.id) + '">Start</button>';
     if (app.detected && openTarget(app)) return targetHTML(app, 'Open');
-    if (!app.detected && app.installHint) return '<button class="apps-primary apps-install" data-copy-install="' + esc(app.installHint) + '">Install hint</button>';
+    if (!app.detected && app.installHint) return '<button class="apps-primary apps-install" data-copy-install="' + esc(app.installHint) + '">Copy install command</button>';
     return '<span class="apps-primary apps-disabled">Unavailable</span>';
   }
 
@@ -94,7 +94,7 @@
     var rank = { running: 0, detected: 1, missing: 2 };
     var filter = (container.querySelector('[data-app-filter]')?.value || '').trim().toLowerCase();
     var ordered = apps.filter(function (app) { return !filter || [app.name, app.tag, app.status, app.message].join(' ').toLowerCase().indexOf(filter) >= 0; }).sort(function (a, b) { return (rank[a.status] - rank[b.status]) || a.name.localeCompare(b.name); });
-    grid.innerHTML = ordered.map(cardHTML).join('');
+    grid.innerHTML = ordered.map(cardHTML).join('') || '<div class="empty">' + (filter ? 'No matching apps. Change the filter to try again.' : 'No app recipes found. Add one, then reload.') + '</div>';
     container.querySelector('[data-app-count]').textContent = filter ? ordered.length + ' of ' + apps.length + ' recipes' : apps.length + ' recipes';
     var builtin = ['terminal', 'files', 'browser', 't3code', 'herdr', 'jev', 'code-server', 'filebrowser', 'ollama', 'syncthing'];
     var custom = apps.filter(function (app) { return builtin.indexOf(app.id) < 0; });
@@ -209,12 +209,12 @@
     currentContainer = container;
     if (!container.dataset.ready) {
       container.dataset.ready = '1';
-      container.innerHTML = '<div class="apps-view-head"><div><p class="view-subtitle">Tools on this box</p><p>Start a tool here, open it on any device, or add another recipe to your box.</p></div><div class="apps-view-actions"><input data-app-filter type="search" placeholder="Filter apps" aria-label="Filter apps"><button data-app-reload>Reload recipes</button><span class="view-summary" data-app-count></span><span class="notice" data-app-status role="status"></span></div></div><div class="apps-grid" data-app-grid></div><section class="apps-custom" data-app-custom><h2>Your recipes</h2><p>Drop a JSON recipe into <code>~/.config/boxdeck/apps</code>, then reload recipes.</p></section>';
+      container.innerHTML = '<div class="apps-view-head"><div class="apps-view-actions"><input data-app-filter type="search" placeholder="Filter apps" aria-label="Filter apps"><button data-app-reload>Reload recipes</button><span class="view-summary" data-app-count></span><span class="notice" data-app-status role="status"></span></div></div><div class="apps-grid" data-app-grid></div><section class="apps-custom" data-app-custom><h2>Add a recipe</h2><p>Save a JSON recipe in <code>~/.config/boxdeck/apps</code>, then reload recipes.</p></section>';
       installEvents(container);
     }
     loadApps(container);
     clearInterval(refreshTimer);
-    refreshTimer = setInterval(function () { if (!document.hidden) loadApps(container); }, 10000);
+    refreshTimer = setInterval(function () { if (!document.hidden && !container.querySelector('details[open], .apps-log:not([hidden]), .action-confirm')) loadApps(container); }, 10000);
   }
 
   function genericIcon() {
@@ -274,8 +274,5 @@
     }
   });
   addView('apps', 'Apps', renderApps);
-  var appsLink = node('rail-nav') && node('rail-nav').querySelector('[data-nav="apps"]');
-  var filesLink = node('rail-nav') && node('rail-nav').querySelector('[data-nav="files"]');
-  if (appsLink && filesLink) filesLink.before(appsLink);
   if (location.hash === '#/apps') window.dispatchEvent(new HashChangeEvent('hashchange'));
 }());

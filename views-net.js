@@ -6,12 +6,7 @@
   'use strict';
 
   const registry = new Map();
-  const expanded = new Set();
-  const tails = new Map();
   const shots = new Map();
-  let herdAgents = [];
-  let herdTimer = 0;
-  let herdLoading = false;
   let current = '';
   let browserScreenSocket = null;
   let browserScreenPage = '';
@@ -24,8 +19,6 @@
   const escn = (value) => safe(value).replace(/[&<>"']/g, (char) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   }[char]));
-  const paneOf = (agent) => agent.pane_id || agent.pane || '';
-  const needsYou = (agent, tail) => agent.agent_status === 'waiting' || /\(\s*y\s*\/\s*n\s*\)|press\s+(enter|return)|\btrust\b/i.test(tail || '');
 
   async function json(path, options) {
     const response = await fetch(path, Object.assign({ cache: 'no-store' }, options || {}));
@@ -106,7 +99,6 @@
     const id = location.hash.replace(/^#\/?/, '').split('?')[0];
     if (!registry.has(id)) {
       closeBrowserScreen();
-      clearInterval(herdTimer);
       return;
     }
     current = id;
@@ -210,123 +202,10 @@
     container.addEventListener('paste', (event) => { const text = event.clipboardData?.getData('text'); if (text) { event.preventDefault(); browserScreenSend({ id: Date.now(), method: 'Input.insertText', params: { text } }); } });
   }
 
-  function actionButton(pane, action, label) {
-    return `<button class="net-action" data-herd-action="${action}" data-pane="${escn(pane)}">${label}</button>`;
-  }
-
-  function herdRows() {
-    const rows = herdAgents.map((agent) => {
-      const pane = paneOf(agent);
-      const tail = tails.get(pane)?.text || '';
-      return { agent, pane, tail, needs: needsYou(agent, tail) };
-    }).filter((row) => row.pane);
-    rows.sort((a, b) => Number(b.needs) - Number(a.needs) || String(a.agent.terminal_title_stripped || a.agent.cwd).localeCompare(String(b.agent.terminal_title_stripped || b.agent.cwd)));
-    return rows;
-  }
-
-  function renderHerdRows(container) {
-    const rows = herdRows();
-    if (!rows.length) {
-      container.innerHTML = '<div class="net-empty">No agent panes are visible. Start herdr or tmux on the box.</div>';
-      return;
-    }
-    container.innerHTML = rows.map(({ agent, pane, tail, needs }) => {
-      const open = expanded.has(pane);
-      const title = agent.terminal_title_stripped || agent.cwd || pane;
-      const status = agent.agent_status || 'running';
-      return `<article class="net-agent ${needs ? 'needs-you' : ''}" data-pane="${escn(pane)}">
-        <button class="net-agent-head" data-herd-toggle="${escn(pane)}" aria-expanded="${open}">
-          <span class="net-agent-kind">${escn(agent.kind || 'agent')}</span>
-          <span class="net-agent-title"><strong>${escn(title)}</strong><small>${escn(pane)}${agent.cwd ? ' / ' + escn(agent.cwd) : ''}</small></span>
-          <span class="net-status ${needs ? 'waiting' : escn(status)}">${needs ? 'needs you' : escn(status)}</span>
-        </button>
-        <div class="net-agent-body" ${open ? '' : 'hidden'}>
-          <pre class="net-tail">${escn(tail || 'Reading the pane...')}</pre>
-          <div class="net-agent-tools">
-            <form class="net-prompt" data-herd-prompt="${escn(pane)}"><input name="text" aria-label="Prompt ${escn(title)}" placeholder="Send a prompt to this pane"><button>Send</button></form>
-            <div class="net-key-row">${actionButton(pane, 'interrupt', 'Interrupt')}${actionButton(pane, 'Enter', 'Enter')}${actionButton(pane, 'y', 'y')}${actionButton(pane, 'n', 'n')}</div>
-          </div>
-        </div>
-      </article>`;
-    }).join('');
-  }
-
-  async function refreshHerd(container) {
-    try {
-      const state = await json('/api/state');
-      herdAgents = state.agents || [];
-      renderHerdRows(container);
-      await pollHerd(container);
-    } catch (error) {
-      container.innerHTML = `<div class="net-empty">${escn(error.message || 'Could not read agents')}</div>`;
-    }
-  }
-
-  async function pollHerd(container) {
-    if (herdLoading || !expanded.size || current !== 'herd') return;
-    herdLoading = true;
-    try {
-      await Promise.all([...expanded].map(async (pane) => {
-        try { tails.set(pane, await json('/api/herd/read?pane=' + encodeURIComponent(pane) + '&lines=80')); } catch (error) { tails.set(pane, { text: error.message }); }
-      }));
-      renderHerdRows(container);
-    } finally {
-      herdLoading = false;
-    }
-  }
-
-  async function herdView(container) {
-    // #/herd?pane=w8:p1 opens straight onto that pane (the Agents view links here per row).
-    const wanted = new URLSearchParams(location.hash.split('?')[1] || '').get('pane');
-    if (wanted) { expanded.add(wanted); setTimeout(() => container.querySelector(`[data-pane="${CSS.escape(wanted)}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 400); }
-    if (!container.dataset.ready) {
-      container.dataset.ready = '1';
-      container.innerHTML = '<div class="net-view-head"><div><p class="view-subtitle">Live agent controls</p><p>Expand a pane to read its tail and send input. Waiting agents float to the top.</p></div><span class="net-cap">Agent controls</span></div><div id="herd-board" class="net-agent-list"></div>';
-      container.addEventListener('click', async (event) => {
-        const toggle = event.target.closest('[data-herd-toggle]');
-        if (toggle) {
-          const pane = toggle.dataset.herdToggle;
-          if (expanded.has(pane)) expanded.delete(pane); else expanded.add(pane);
-          renderHerdRows($n('herd-board'));
-          await pollHerd($n('herd-board'));
-          return;
-        }
-        const button = event.target.closest('[data-herd-action]');
-        if (!button) return;
-        const pane = button.dataset.pane;
-        const action = button.dataset.herdAction;
-        setStatus(action === 'interrupt' ? 'Interrupting ' + pane + '...' : 'Sending ' + action + ' to ' + pane + '...');
-        try {
-          const path = action === 'interrupt' ? '/api/herd/interrupt' : '/api/herd/keys';
-          const body = action === 'interrupt' ? { pane } : { pane, keys: action };
-          await json(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-          setStatus('Sent ' + action + ' to ' + pane + '.');
-          await pollHerd($n('herd-board'));
-        } catch (error) { setStatus(error.message || 'Could not send input', true); }
-      });
-      container.addEventListener('submit', async (event) => {
-        const form = event.target.closest('[data-herd-prompt]');
-        if (!form) return;
-        event.preventDefault();
-        const text = new FormData(form).get('text');
-        if (!String(text || '').trim()) return;
-        try {
-          await json('/api/herd/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pane: form.dataset.herdPrompt, text }) });
-          form.reset();
-          setStatus('Prompt sent to ' + form.dataset.herdPrompt + '.');
-          await pollHerd($n('herd-board'));
-        } catch (error) { setStatus(error.message || 'Could not send prompt', true); }
-      });
-    }
-    await refreshHerd($n('herd-board'));
-    clearInterval(herdTimer);
-    herdTimer = setInterval(() => pollHerd($n('herd-board')), 2000);
-  }
-
   function browserView(container) {
     if (!container.dataset.ready) {
       container.dataset.ready = '1';
-      container.innerHTML = '<div class="net-view-head"><div><p class="view-subtitle">Remote Chromium</p><p>One managed browser per box. Agents can connect through the CDP tunnel and people can use it here.</p></div><span class="net-cap">1 browser</span></div><div class="net-controls"><button class="button-primary" data-browser="start">Start headless browser</button><button class="button-danger" data-browser="stop">Stop browser</button><span id="browser-status" class="net-inline-status"></span></div><div class="browser-interactive"><div class="browser-screen-head"><span id="browser-screen-status" class="net-status">Browser is ready when you start it.</span><button data-browser-keyboard>Keyboard</button><input id="browser-keyboard" class="browser-keyboard" aria-label="Browser keyboard input" autocomplete="off"></div><canvas id="browser-canvas" class="browser-canvas"></canvas><form class="browser-url" data-browser-url><button type="button" data-browser-nav="back" aria-label="Back">Back</button><button type="button" data-browser-nav="forward" aria-label="Forward">Forward</button><button type="button" data-browser-nav="reload" aria-label="Reload">Reload</button><input name="url" aria-label="Browser URL" placeholder="https://example.com"><button>Go</button><button type="button" data-tab-new>New tab</button></form></div><div id="browser-pages" class="net-pages"></div>';
+      container.innerHTML = '<div class="net-controls"><button class="button-primary" data-browser="start">Start browser</button><button class="button-danger" data-browser="stop">Stop browser</button><span id="browser-status" class="net-inline-status"></span></div><div class="browser-interactive"><div class="browser-screen-head"><span id="browser-screen-status" class="net-status">Browser is ready when you start it.</span><button data-browser-keyboard>Keyboard</button><input id="browser-keyboard" class="browser-keyboard" aria-label="Browser keyboard input" autocomplete="off"></div><canvas id="browser-canvas" class="browser-canvas"></canvas><form class="browser-url" data-browser-url><button type="button" data-browser-nav="back" aria-label="Back">Back</button><button type="button" data-browser-nav="forward" aria-label="Forward">Forward</button><button type="button" data-browser-nav="reload" aria-label="Reload">Reload</button><input name="url" aria-label="Browser URL" placeholder="https://example.com"><button>Go</button><button type="button" data-tab-new>New tab</button></form></div><div id="browser-pages" class="net-pages"></div>';
       container.addEventListener('click', async (event) => {
         const control = event.target.closest('[data-browser]');
         const shot = event.target.closest('[data-shot]');
@@ -391,10 +270,12 @@
       const status = $n('browser-status');
       const stopButton = container.querySelector('[data-browser="stop"]');
       const running = !!state.running && !state.error;
+      container.querySelector('.browser-interactive').hidden=!running;
+      container.querySelector('[data-browser="start"]').disabled=running;
       if (stopButton) { stopButton.textContent = browserStopArmed ? 'Confirm stop' : 'Stop browser'; stopButton.disabled = !running; stopButton.classList.toggle('button-danger', !browserStopArmed); stopButton.classList.toggle('confirm', browserStopArmed); }
       if (status) status.textContent = running ? `PID ${state.pid} / ${Math.round((state.memory || 0) / 1048576)} MB${state.agentDriving ? ' / an agent is driving this browser' : ''}` : (state.error || 'Browser is stopped');
-      if (!running) { closeBrowserScreen(); const canvas = $n('browser-canvas'); if (canvas) { canvas.width = 1; canvas.height = 1; canvas.getContext('2d')?.clearRect(0, 0, 1, 1); } pages.innerHTML = '<div class="net-empty">Browser is ready when you start it. Open a page to begin.</div>'; return; }
-      if (!state.pages?.length) { pages.innerHTML = '<div class="net-empty">Browser is running. Open a page through CDP to see it here.</div>'; return; }
+      if (!running) { closeBrowserScreen(); const canvas = $n('browser-canvas'); if (canvas) { canvas.width = 1; canvas.height = 1; canvas.getContext('2d')?.clearRect(0, 0, 1, 1); } pages.innerHTML = '<div class="net-empty">Start the browser to open a page or share a tab with an agent.</div>'; return; }
+      if (!state.pages?.length) { pages.innerHTML = '<div class="net-empty">Choose New tab to start browsing.</div>'; return; }
       const selected = browserScreenPage || state.pages.find((page) => page.type === 'page')?.id;
       if (selected) connectBrowserScreen(selected);
       pages.innerHTML = state.pages.filter((page) => page.type === 'page').map((page) => `<article class="net-page ${page.id === selected ? 'selected' : ''}"><button class="net-page-copy" data-tab-select="${escn(page.id)}"><strong>${escn(page.title || 'Untitled page')}</strong><small>${escn(page.url || page.id)}</small></button><div class="net-page-actions"><button class="net-action" data-shot="${escn(page.id)}">Screenshot</button><button class="net-action" data-tab-close="${escn(page.id)}">Close</button></div>${shots.has(page.id) ? `<img class="net-shot" alt="Screenshot of ${escn(page.title || page.url)}" src="data:image/png;base64,${shots.get(page.id)}">` : ''}</article>`).join('');
@@ -408,7 +289,7 @@
   function networkView(container) {
     if (!container.dataset.ready) {
       container.dataset.ready = '1';
-      container.innerHTML = '<div class="net-view-head"><div><p class="view-subtitle">Tailnet surface</p><p>See how this box is reachable and which local ports are exposed.</p></div><span class="net-cap">Private box</span></div><div id="network-board" class="net-network-board"></div>';
+      container.innerHTML = '<div id="network-board" class="net-network-board"></div>';
     }
     renderNetworkState(container);
   }
@@ -424,23 +305,33 @@
       const ts = state.tailscale || {};
       const self = ts.self || {};
       const peerRows = (ts.peers || []).map((peer) => `<li><span><strong>${escn(peer.name || 'Unnamed peer')}</strong><small>${escn(peer.os || 'unknown OS')} / ${(peer.ips || []).map(escn).join(', ')}</small></span><span class="net-status ${peer.online ? 'online' : 'offline'}">${peer.online ? 'online' : 'offline'}</span></li>`).join('');
-      const addressRows = [...(self.ips || []), ...(state.interfaces || []).flatMap((iface) => iface.ipv4 || [])].filter((value, index, all) => value && all.indexOf(value) === index).map((value) => `<button class="net-copy" data-copy="${escn(value)}"><span class="mono">${escn(value)}</span><span>Copy</span></button>`).join('');
-      const interfaceRows = (state.interfaces || []).map((iface) => `<li><strong>${escn(iface.name)}</strong><span class="mono">${(iface.ipv4 || []).map(escn).join(', ')}</span></li>`).join('');
+      const addresses = self.ips || [];
+      const primary = addresses.find(ip=>/^\d+\.\d+\.\d+\.\d+$/.test(ip));
+      const copy = address=>`<button class="net-copy" data-copy="${escn(address)}"><span>${escn(address)}</span><span>Copy</span></button>`;
+      const interfaces = new Map();
+      for(const iface of state.interfaces||[]){
+        for(const ip of [...(iface.ipv4||[]),...(iface.ipv6||[])]){
+          if(ip&&ip!==primary) interfaces.set(ip,iface.name);
+        }
+      }
+      for(const address of addresses)if(address&&address!==primary)interfaces.set(address,'Tailscale');
+      const interfaceRows = [...interfaces].map(([address,name])=>`<li><strong>${escn(name)}</strong>${copy(address)}</li>`).join('');
+      const addressRows = primary?copy(primary):'';
       const serveRows = (state.serve || []).map((entry) => `<li><span><strong>${escn(entry.protocol)} ${escn(entry.address || '')}${escn(entry.path || '')}</strong><small>tailscale serve</small></span><span class="mono">${escn(entry.target)}</span></li>`).join('');
-      const mirrorRows = (state.mirrors || []).map((port) => `<li><span><strong>Port ${escn(port)}</strong><small>plain TCP mirror</small></span><span class="net-status online">no password</span></li>`).join('');
+      const mirrorRows = (state.mirrors || []).map((port) => `<li><span><strong>Port ${escn(port)}</strong><small>Direct TCP access</small></span><span class="net-status online">no password</span></li>`).join('');
       const deviceRows = (state.devices || []).map((device) => {
         const providers = device.usage?.providers || {};
         const tokens = Object.entries(providers).map(([provider, value]) => `${provider} ${Number(value.today?.tokens?.in || 0) + Number(value.today?.tokens?.out || 0)} tokens`).join(' / ');
         const stateText = device.boxdeck ? (device.version || 'boxdeck') : 'not installed';
         return `<li><span><strong>${escn(device.name || 'Unnamed device')}</strong><small>${escn(device.os || 'unknown OS')} / ${device.online ? 'online' : 'offline'} / ${escn(stateText)}</small>${device.boxdeck ? '' : '<small>Install: curl -fsSL https://raw.githubusercontent.com/wicolian/boxdeck/main/install.sh | sh</small>'}${device.usageOk && tokens ? `<small class="net-usage">today ${escn(tokens)}</small>` : ''}</span><span class="net-status ${device.boxdeck ? 'online' : 'offline'}">${device.boxdeck ? 'boxdeck' : 'not installed'}</span></li>`;
       }).join('');
+      const quantity = (rows,one,many=one+'s') => (rows?.length||0)+' '+(rows?.length===1?one:many);
       const errors = (state.mirrorErrors || []).map(escn).join('<br>');
-      board.innerHTML = `<section class="net-card"><div class="net-card-head"><h3>Tailscale</h3><span class="net-status ${ts.running ? 'online' : 'offline'}">${ts.running ? 'connected' : ts.present ? 'not connected' : 'not installed'}</span></div><p class="net-message">${escn(ts.message || 'No status message')}</p>${self.name ? `<div class="net-self"><strong>${escn(self.name)}</strong><small>${escn(self.dnsName || '')} / ${escn(self.os || '')}</small></div>` : ''}<div class="net-copy-list">${addressRows || '<span class="net-muted">No non-loopback addresses found.</span>'}</div><ul class="net-list">${peerRows || '<li class="net-muted">No tailnet peers reported.</li>'}</ul></section><section class="net-card"><div class="net-card-head"><h3>Exposed by Tailscale serve</h3><span class="net-status">${(state.serve || []).length} entries</span></div><ul class="net-list">${serveRows || '<li class="net-muted">Nothing is exposed by tailscale serve.</li>'}</ul></section><section class="net-card"><div class="net-card-head"><h3>Local interfaces</h3><span class="net-status">${(state.interfaces || []).length} interfaces</span></div><ul class="net-list">${interfaceRows || '<li class="net-muted">No IPv4 interfaces found.</li>'}</ul></section><section class="net-card"><div class="net-card-head"><h3>Boxdeck mirrors</h3><span class="net-status">${(state.mirrors || []).length} ports</span></div><p class="net-message">${escn(state.mirrorBind ? 'Bound to ' + state.mirrorBind : 'No private mirror address detected')}</p><ul class="net-list">${mirrorRows || '<li class="net-muted">No mirrored ports. Enable mirror auto on a tailnet address.</li>'}</ul>${errors ? `<p class="net-errors">${errors}</p>` : ''}<p class="net-rule">${escn(state.mirrorRule || 'Mirrored ports carry no password')}</p></section><section class="net-card net-wide"><div class="net-card-head"><h3>Devices on this tailnet</h3><span class="net-status">${(state.devices || []).length} peers</span></div><p class="net-message">Each peer is probed over Tailscale. A fleet token adds today's usage when the peer accepts it.</p><ul class="net-list">${deviceRows || '<li class="net-muted">No online tailnet peers found.</li>'}</ul></section>`;
+      board.innerHTML = `<section class="net-card"><div class="net-card-head"><h3>Tailscale</h3><span class="net-status ${ts.running ? 'online' : 'offline'}">${ts.running ? 'connected' : ts.present ? 'not connected' : 'not installed'}</span></div>${ts.message&&!ts.running?`<p class="net-message">${escn(ts.message)}</p>`:''}${self.name ? `<div class="net-self"><strong>${escn(self.name)}</strong></div>` : ''}<div class="net-copy-list">${addressRows || '<span class="net-muted">No network addresses reported.</span>'}</div><ul class="net-list">${peerRows || '<li class="net-muted">No tailnet peers reported.</li>'}</ul></section><section class="net-card"><div class="net-card-head"><h3>Shared through Tailscale</h3><span class="net-status">${quantity(state.serve,'entry','entries')}</span></div><ul class="net-list">${serveRows || '<li class="net-muted">No shared services.</li>'}</ul></section><details class="net-card net-local"><summary>Local interfaces <span>${interfaces.size}</span></summary><ul class="net-list">${interfaceRows||'<li>No additional addresses.</li>'}</ul></details><section class="net-card"><div class="net-card-head"><h3>Mirrored ports</h3><span class="net-status">${quantity(state.mirrors,'port')}</span></div><p class="net-message">${escn(state.mirrorBind ? 'Bound to ' + state.mirrorBind : 'No private mirror address detected')}</p><ul class="net-list">${mirrorRows || '<li class="net-muted">No mirrored ports.</li>'}</ul>${errors ? `<p class="net-errors">${errors}</p>` : ''}<p class="net-rule">${escn(state.mirrorRule || 'Mirrored ports carry no password')}</p></section><section class="net-card net-wide"><div class="net-card-head"><h3>Devices on this tailnet</h3><span class="net-status">${quantity(state.devices,'peer')}</span></div><p class="net-message">Usage appears when a device shares its totals.</p><ul class="net-list">${deviceRows || '<li class="net-muted">No online tailnet peers found.</li>'}</ul></section>`;
       board.querySelectorAll('[data-copy]').forEach((button) => { button.addEventListener('click', () => copyValue(button.dataset.copy)); });
     } catch (error) { board.innerHTML = `<div class="net-empty">${escn(error.message || 'Could not read network state')}</div>`; }
   }
 
-  addView('herd', 'Agent controls', herdView);
   addView('browser', 'Browser', browserView);
   addView('network', 'Network', networkView);
   document.addEventListener('keydown', (event) => {

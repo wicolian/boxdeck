@@ -18,7 +18,22 @@ import (
 
 const cspDoc = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src * data:"
 const cspRaw = "sandbox allow-scripts allow-popups allow-modals"
-const fileCSS = `<style>body{max-width:860px;margin:2rem auto;padding:0 1rem;font:16px/1.6 -apple-system,system-ui,sans-serif;color:#222;background:#fff}pre{background:#f4f4f4;padding:.8rem;overflow:auto;border-radius:6px}code{font-size:.9em}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:.3rem .6rem}img{max-width:100%}a{color:#0a58ca}ul.ls{list-style:none;padding:0}ul.ls a{display:block;min-height:44px;padding:10px 0}@media(max-width:820px){ul.ls a{min-height:56px}}@media(prefers-color-scheme:dark){body{background:#111;color:#ddd}pre{background:#1e1e1e}a{color:#7ab7ff}td,th{border-color:#333}}</style>`
+const fileCSS = `<style>
+*{box-sizing:border-box}
+html{color-scheme:dark;background:#030712}
+body{max-width:860px;margin:auto;min-height:100dvh;padding:clamp(28px,6vw,76px) 22px;font:16px/1.64 system-ui,sans-serif;color:#d2e2f9;overflow-wrap:anywhere;background:radial-gradient(ellipse at 80% 0,#12284c66,transparent 65%)}
+h1,h2,h3{color:#eff6ff;letter-spacing:-.03em;font-weight:550;line-height:1.26}
+h1,h2{font-size:clamp(26px,4vw,38px)}
+a{color:#a3ceff;text-underline-offset:4px}
+pre{background:#0b182d;padding:18px;overflow:auto;border-radius:12px}
+code{font:14px/1.6 ui-monospace,monospace}
+table{border-collapse:collapse;display:block;max-width:100%;overflow:auto}
+td,th{border-bottom:1px solid #233854;padding:10px 16px;text-align:left}
+img{max-width:100%}
+ul.ls{list-style:none;padding:0}ul.ls a{display:block;min-height:52px;padding:13px 0;border-bottom:1px solid #172a43;text-decoration:none}
+ul.ls a:hover{color:white;text-decoration:underline}
+a:focus-visible{outline:2px solid #93c7ff;outline-offset:2px}
+</style>`
 
 func fileDocument(title, body string) string {
 	return `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8"><title>` + html.EscapeString(title) + `</title>` + fileCSS + body + `</html>`

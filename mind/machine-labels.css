@@ -1,0 +1,230 @@
+.orbit-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.orbit-name {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: min(440px, 94%);
+  color: rgb(179 206 236);
+  font:
+    400 clamp(13px, 1.05vw, 18px)/1.48 Geist,
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 5px rgb(0 6 15);
+}
+.orbit-name button {
+  pointer-events: auto;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  font: inherit;
+}
+.orbit-name .orbit-title {
+  display: block;
+  font-weight: 550;
+  color: rgb(239 249 255);
+  font-size: 1.32em;
+  text-align: left;
+  letter-spacing: -0.025em;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.orbit-name button:hover {
+  text-decoration: underline;
+}
+.orbit-name span {
+  display: inline-block;
+  white-space: nowrap;
+}
+.orbit-name span + span {
+  margin-left: 1em;
+}
+.orbit-name.offline,
+.orbit-name.offline .orbit-title {
+  color: rgb(148 171 194);
+}
+
+.orbit-name .orbit-stop {
+  display: block;
+  min-width: 64px;
+  min-height: 40px;
+  margin-top: 12px;
+  color: rgb(255 162 145);
+  border: 1px solid currentColor;
+  border-radius: 8px;
+}
+.orbit-name .low {
+  color: rgb(255 182 80);
+  font-weight: 550;
+}
+.orbit-name .critical {
+  color: rgb(255 128 114);
+  font-weight: 550;
+}
+@media (max-width: 720px) {
+  .orbit-name {
+    font-size: 13px;
+    text-align: center;
+  }
+  .orbit-name .orbit-title {
+    margin-inline: auto;
+    text-align: center;
+    font-size: 16px;
+  }
+  .orbit-name:not(.orbit-selected, .orbit-detail) .orbit-title::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    min-height: 44px;
+  }
+  .orbit-name .orbit-stop {
+    margin-inline: auto;
+    min-height: 44px;
+  }
+}
+.orbit-detail,
+.orbit-selected {
+  width: min(420px, calc(100% - 32px));
+  max-height: 80%;
+  overflow: auto;
+  background: linear-gradient(105deg, rgb(2 10 20 / 0.96), rgb(2 10 20 / 0.78));
+  border-radius: 16px;
+  padding: 24px;
+  pointer-events: auto;
+  color: rgb(199 220 238);
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  scrollbar-width: thin;
+}
+.orbit-detail .orbit-title,
+.orbit-selected .orbit-title {
+  font-size: 21px;
+  white-space: normal;
+  max-width: calc(100% - 40px);
+  margin: 0 0 10px;
+}
+.orbit-name .orbit-close {
+  position: absolute;
+  right: 8px;
+  top: 10px;
+  font-size: 22px;
+  width: 44px;
+  height: 44px;
+}
+.orbit-name small {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.orbit-name h3 {
+  font-weight: 500;
+  margin: 20px 0 4px;
+  font-size: 16px;
+  color: rgb(234 245 255);
+}
+.orbit-name .orbit-row,
+.orbit-fact {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: baseline;
+  padding-block: 8px;
+}
+.orbit-name .orbit-row span,
+.orbit-fact span {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.orbit-row span:first-child,
+.orbit-fact span:first-child {
+  flex: 1;
+  text-align: left;
+}
+.orbit-row span + span {
+  width: 86px;
+  text-align: right;
+}
+.orbit-fact span:last-child {
+  white-space: normal;
+  text-align: right;
+  max-width: 58%;
+}
+.orbit-name .orbit-row:last-of-type {
+  margin-bottom: 12px;
+}
+.orbit-name .orbit-row:hover,
+.orbit-name a:hover {
+  color: white;
+  background: rgb(86 161 226 / 0.1);
+}
+.orbit-name .orbit-open {
+  margin-top: 8px;
+  text-decoration: underline;
+}
+.orbit-selected {
+  width: min(316px, calc(100% - 32px));
+  overflow: visible;
+}
+.orbit-selected::before {
+  position: absolute;
+  content: '';
+  right: 100%;
+  top: 50%;
+  width: 46px;
+  height: 1px;
+  background: rgb(189 230 255 / 0.85);
+}
+.orbit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.orbit-actions p {
+  width: 100%;
+  margin: 4px 0;
+  color: rgb(240 248 255);
+}
+.orbit-actions button {
+  margin: 0 !important;
+  min-height: 44px;
+  min-width: 64px;
+}
+@media (max-width: 799px) {
+  .orbit-detail {
+    max-height: 68%;
+    padding: 16px;
+  }
+  .orbit-selected {
+    padding: 16px;
+  }
+  .orbit-selected::before {
+    height: 38px;
+    width: 1px;
+    bottom: 100%;
+    left: 50%;
+    top: auto;
+  }
+  .orbit-name .orbit-row {
+    min-height: 44px;
+    font-size: 13px;
+  }
+  .orbit-row span + span {
+    width: 73px;
+  }
+}

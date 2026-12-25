@@ -2,11 +2,11 @@
   "name": "Boxdeck",
   "short_name": "Boxdeck",
   "description": "Live console for a remote dev box: ports, health, agents, alerts.",
-  "start_url": "/#/overview",
+  "start_url": "/#/mind",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0b0e13",
-  "theme_color": "#0b0e13",
+  "background_color": "#101011",
+  "theme_color": "#101011",
   "icons": [
     {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
     {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"}

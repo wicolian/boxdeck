@@ -588,4 +588,13 @@ The [Node files in `legacy/`](./legacy/) are frozen for one release.
 
 MIT.
 
+### Mind artwork
+
+The cortical mesh is adapted from [Brain for Blender by Anderson M. Winkler](https://brainder.org/brain-for-blender/).
+The two hemispheres, cerebellum and stem were smoothed, simplified, combined
+and packed with normals and curvature. The packed surfaces and the rendered
+backgrounds are licensed under [CC BY-SA 3.0](mind/vendor/brain-LICENSE.txt).
+See the [artwork credits](mind/vendor/brain-CREDITS.txt) and
+[Three.js and Geist notices](mind/vendor/README.md).
+
 [Add a read-only Linux or Mac peer](docs/peer.md) to show machine totals without running the full dashboard on that device.
