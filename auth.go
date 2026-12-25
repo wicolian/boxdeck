@@ -69,6 +69,9 @@ func (a *app) cookieValue(expiry time.Time) string {
 	return value + "." + a.sign(value)
 }
 func (a *app) authed(r *http.Request) bool {
+	if hasDisplayCookie(r) {
+		return false
+	}
 	if u, p, ok := r.BasicAuth(); ok && credentialsEqual(u, p, a.cfg.User, a.cfg.Password) {
 		return true
 	}
@@ -77,7 +80,26 @@ func (a *app) authed(r *http.Request) bool {
 	}
 	return a.ownerCookie(r)
 }
+
+// Reject an unrecognized credential even if the same request also
+// carries a valid cookie. Scoped Shortcut tokens have their own gate.
+func (a *app) unknownDeckCredential(r *http.Request) bool {
+	if n := len(r.Header.Values("Authorization")); n != 1 {
+		return n != 0
+	}
+	if token, ok := bearerToken(r); ok {
+		return !tokenMatches(a.cfg.Tokens, token) && !a.readOnlyBearer(r)
+	}
+	if user, password, ok := r.BasicAuth(); ok {
+		return !credentialsEqual(user, password, a.cfg.User, a.cfg.Password)
+	}
+	return true
+}
+
 func (a *app) ownerCookie(r *http.Request) bool {
+	if hasDisplayCookie(r) {
+		return false
+	}
 	c, err := r.Cookie("boxdeck")
 	if err != nil {
 		return false

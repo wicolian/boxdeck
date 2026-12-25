@@ -245,6 +245,9 @@ func (a *app) serveTV(w http.ResponseWriter, r *http.Request) bool {
 func (a *app) streamTV(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
+	session := a.jarvisSession(r)
+	announcements, leave := a.jarvis.subscribe(strings.TrimPrefix(session, "tv:"), session)
+	defer leave()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {
@@ -257,7 +260,12 @@ func (a *app) streamTV(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-a.ctx.Done():
 			return
+		case out := <-announcements:
+			if ok, _ := a.tvSession(r); !ok || !sendJarvis(w, out) {
+				return
+			}
 		case <-tick.C:
+			a.announceJarvis()
 		}
 	}
 }
