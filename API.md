@@ -40,9 +40,10 @@ A read-only token can only send `GET` or `HEAD` to exactly these paths:
 - `/api/usage/all`
 - `/api/health`
 - `/api/github`
+- `/api/mind`, `/api/mind/live`, `/api/limits`, `/api/ontology`
+- `/api/history`, `/api/events` (machine JSON only), `/api/cost`
 
-Every other request with a read-only token gets `403` with
-`{"error":"This token is read-only"}`. This includes `/api/run`, all `POST`,
+Every other request with a read-only token gets `403`. This includes `/api/run`, all `POST`,
 `PUT` and `DELETE` requests, websocket upgrades, `/api/pair*`, `/api/connect`,
 alerts and alert actions, `/mcp`, `/cdp` (also `?token=`), files, the terminal
 and the HTML pages. A binary older than this feature does not know
@@ -51,6 +52,85 @@ and the HTML pages. A binary older than this feature does not know
 ```sh
 curl -sS -H "Authorization: Bearer $READ_ONLY_TOKEN" "$BOXDECK_TO/api/agents"
 ```
+
+## Mind
+
+These reads return JSON with Unix millisecond timestamps. GET is sufficient.
+The Mind endpoints use the same owner credentials as other deck reads.
+A TV can read the summary, live feed, limits, history, machine events, cost
+and ontology counts. Thread detail, search and individual objects require
+owner access. Read-only tokens keep their original restrictions on the
+general stream. A paired TV receives only Mind events on that stream.
+
+| Request | Answer |
+|---|---|
+| `GET /api/mind` | Snapshot time `t`, `titlesHidden`, `source` (t3, none or demo), `counts` for threads, runs, steps and subagents, `projects` and `threads`. Supports gzip and conditional GET with the returned ETag. |
+| `GET /api/mind/live` | `t`, `stale`, `titlesHidden`, active `agents`, input requests in `needsYou`, and up to eight recent completions in `finished`. Poll every two seconds or listen for the `mind` event on `/api/stream`. |
+| `GET /api/mind/thread?id=t0` | Thread fields plus `parent`, `children`, `stepsRecent` (up to 20 newest first), `pullRequests` and `openUrl`. An empty URL means no T3 deep link is available. |
+| `GET /api/limits` | `t` and `accounts` with ID, label, provider, plan, state, source, last successful `checkedAt` and windows. Each window gives `id`, `label`, `usedPct`, `resetsAt` and `durationMs`. |
+| `GET /api/history` | Up to 4,096 in-memory samples across machines, oldest first. Each has `at`, `box`, `online`, `latencyMs`, `cpuPct`, `memPct` and `diskPct`. Missing measurements are null. Latency measures the HTTP probe from this deck. |
+| `GET /api/events?limit=50` | Newest machine events first, up to 500. Each has `at`, `box`, `severity` and `message`. Include the limit parameter or request JSON explicitly. The bare route remains the alert stream for existing clients. |
+| `GET /api/cost` | Estimated USD for 30 days, grouped into `rows` by `machine` and `model`, plus `unavailable` machines. Uses the same session logs and pricing as usage. |
+| `GET /api/ontology` | Counts by object and link type. |
+| `GET /api/ontology/search?q=running` | Up to 30 matching objects in `results`. Search by ID, name or state. |
+| `GET /api/ontology/object?id=thread:t0` | One object with its links. Pass the ID from a search result. Matching accounts also include limits. |
+
+Projects have an ID, name and thread count. A thread carries its ID, title,
+projectId, parentId, account, model, createdAt, updatedAt, state, run and step
+counts, and a breakdown of step kinds. A live agent includes its threadId,
+projectId, parentId, title, account, model, machine, startedAt and activity.
+The activity contains a kind, a fixed label and a start time called `since`.
+Neither activities nor recent steps contain command text, prompts or output.
+
+Set `t3Path` in the deck config to override `~/.t3/userdata/statev2.sqlite`.
+The server opens it read-only and checks thread timestamps and step counts
+every 15 seconds after the initial scan. The initial source is `none` until
+a compatible snapshot loads. The live reader runs independently. If a read
+fails, it retains the last good time and marks the response stale.
+
+The graph connects projects, threads, runs, agents, accounts, models, machines
+and PRs. Follow `fromId` and `toId` on the contains, spawned, ran, usedAccount,
+usedModel, runsOn and opened links. The read-only MCP tools `ontology`,
+`ontology_search` (argument `q`) and `ontology_object` (argument `id`) return
+the same answers. MCP still requires owner access.
+
+Boxdeck discovers the default Claude and Codex homes, CODEX_HOME, additional
+login folders matching `~/.claude*` and `~/.codex*`, and matching T3 provider
+IDs. To name another account, add an entry to the config and restart the deck.
+
+```json
+{"accounts":[{"id":"studio","label":"Studio","provider":"claude","path":"~/.claude-studio"}]}
+```
+
+Use `claude` or `codex` and a unique ID per folder. Boxdeck reads existing
+logins and asks each provider for usage at most once every five minutes.
+It waits 30 minutes after a rate limit response. It never refreshes credentials.
+States are `ok`, `stale`, `signedOut` and `error`. A previous good sample can
+remain visible during a failure. Check its time before relying on it.
+For a pace marker, compare the used fraction with the elapsed fraction of the
+window, clamped to zero through one.
+
+### Pair a TV
+
+Use HTTPS and same-origin JSON requests. Only the first two routes are public.
+The other routes require a signed-in deck browser cookie. Start and approval
+are limited to six starts and ten guesses per minute per server.
+
+1. POST `{}` to `/api/tv/start`. Display the six-character `code` until
+   `expiresAt` (five minutes). Keep the independent `ticket` on the TV.
+2. On the TV, POST `{"ticket":"..."}` to `/api/tv/poll` every three seconds.
+   Continue while `state` is `pending`. On `expired`, start again.
+3. On the signed-in phone, POST `{"code":"ABC234","name":"Living room"}`
+   to `/api/tv/approve`. The next poll returns `paired` and sets an HttpOnly
+   read-only cookie. Each ticket can be redeemed once.
+4. GET `/api/tv/devices` for `showTitles` and `devices` with id, name and
+   pairedAt. POST `{"id":"..."}` to `/api/tv/revoke` to remove a device.
+   POST `{"showTitles":false}` to `/api/tv/settings` to hide titles.
+   Successful owner writes return `{"ok":true}`.
+
+The default is to hide thread titles. The server blanks the title and sets
+`titlesHidden` on Mind snapshots and live data, including completions and
+input requests. Enabling titles does not grant thread or graph detail access.
 
 ## Read endpoints
 

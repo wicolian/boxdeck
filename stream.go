@@ -105,12 +105,18 @@ func (a *app) stream(w http.ResponseWriter, r *http.Request) {
 	control := http.NewResponseController(w)
 	ch, unsubscribe := a.live.subscribe()
 	defer unsubscribe()
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
 		case <-a.ctx.Done():
 			return
+		case <-tick.C:
+			if !a.sendMind(w, false) {
+				return
+			}
 		case b := <-ch:
 			control.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if _, err := fmt.Fprintf(w, "event: metrics\ndata: %s\n\n", b); err != nil {
@@ -157,4 +163,12 @@ func (a *app) uiSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	jsonReply(w, 200, object{"config": cfg, "version": version, "pid": os.Getpid(), "update": "Download the latest release and run boxdeck install"})
+}
+
+func (a *app) sendMind(w http.ResponseWriter, hidden bool) bool {
+	control := http.NewResponseController(w)
+	control.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	b, _ := json.Marshal(a.mind.liveData(hidden))
+	_, err := fmt.Fprintf(w, "event: mind\ndata: %s\n\n", b)
+	return err == nil && control.Flush() == nil
 }

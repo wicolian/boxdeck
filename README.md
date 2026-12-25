@@ -73,7 +73,7 @@ Open file editor preview:
 |:---:|:---:|
 | ![Git Graph](./captures/git-graph-after.png) | ![Files phone](./captures/files-phone-after.png) |
 
-No Node runtime, npm packages or Go dependencies. Linux and macOS are both
+The Go binary includes a pure Go SQLite driver and needs no Node runtime or npm packages. Linux and macOS are both
 supported. On Linux, `ss`, `ps`, `tmux`, `docker` and `find` supply optional
 machine details and the shared SSE sampler reads `/proc` once per second while
 connected, with no `ps` in the one-second loop. On macOS the same views come
@@ -292,10 +292,20 @@ token on a private tailnet and revoke it with `boxdeck token revoke PREFIX`.
 The Connect section also provides Codex, Cursor, Windsurf, curl and stdio
 bridge snippets, plus a phone pairing QR.
 
-For a screen that only shows status, such as a TV, make a read-only token with
-`boxdeck token new --read-only tv`. It can only `GET` `/api/boxes`,
-`/api/agents`, `/api/usage`, `/api/usage/all` and `/api/health`; everything
-else returns 403. See [API.md](./API.md#read-only-tokens).
+## Mind data and TV access
+
+The [Mind API](./API.md#mind) shows active T3 work, requests for input,
+account limits, machine history and 30-day cost by model and machine.
+The server reads T3 through SQLite in read-only mode. Three MCP tools expose
+the same graph of projects, threads, runs and dependencies.
+
+Set `BOXDECK_DEMO=1` to try the new endpoints with 2,000 invented threads and
+five changing agents. Existing management endpoints still control the real
+machine. Use a separate config and port for a demo.
+
+[Pair a TV](./API.md#pair-a-tv) from a signed-in browser or keep using
+`boxdeck token new --read-only tv` for a [status client](./API.md#read-only-tokens).
+Mind hides thread titles on TVs by default.
 
 ## Alerts and phone delivery
 

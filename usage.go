@@ -106,14 +106,15 @@ type quotaSample struct {
 }
 
 type usageStore struct {
-	Version      int                  `json:"version"`
-	UpdatedAt    time.Time            `json:"updatedAt"`
-	Files        map[string]usageFile `json:"files"`
-	Days         map[string]usageDay  `json:"days"`
-	CodexQuota   codexQuota           `json:"codexQuota"`
-	CodexQuotaAt time.Time            `json:"codexQuotaAt,omitempty"`
-	ClaudeQuota  claudeQuotaState     `json:"claudeQuota"`
-	QuotaHistory []quotaSample        `json:"quotaHistory"`
+	Limits       map[string]limitSample `json:"limits,omitempty"`
+	Version      int                    `json:"version"`
+	UpdatedAt    time.Time              `json:"updatedAt"`
+	Files        map[string]usageFile   `json:"files"`
+	Days         map[string]usageDay    `json:"days"`
+	CodexQuota   codexQuota             `json:"codexQuota"`
+	CodexQuotaAt time.Time              `json:"codexQuotaAt,omitempty"`
+	ClaudeQuota  claudeQuotaState       `json:"claudeQuota"`
+	QuotaHistory []quotaSample          `json:"quotaHistory"`
 }
 
 type claudeQuotaResponse struct {
@@ -182,17 +183,17 @@ type usageResponse struct {
 }
 
 type usageService struct {
-	cfg        config
-	path       string
-	mu         sync.RWMutex
-	store      usageStore
-	scanning   atomic.Bool
-	lastWatch  atomic.Int64
-	lastScan   atomic.Int64
-	lastClaude time.Time
-	client     *http.Client
-	now        func() time.Time
-	started    atomic.Bool
+	cfg       config
+	path      string
+	mu        sync.RWMutex
+	store     usageStore
+	scanning  atomic.Bool
+	lastWatch atomic.Int64
+	lastScan  atomic.Int64
+	homes     []accountHome
+	client    *http.Client
+	now       func() time.Time
+	started   atomic.Bool
 }
 
 func newUsageService(cfg config) *usageService {
@@ -204,7 +205,7 @@ func newUsageService(cfg config) *usageService {
 	if err != nil {
 		store = emptyUsageStore()
 	}
-	return &usageService{cfg: cfg, path: path, store: store, client: &http.Client{Timeout: 5 * time.Second}, now: time.Now}
+	return &usageService{cfg: cfg, homes: accountHomes(cfg), path: path, store: store, client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, now: time.Now}
 }
 
 func emptyUsageStore() usageStore {
@@ -309,12 +310,12 @@ func (s *usageService) scan(ctx context.Context) error {
 	store := cloneUsageStore(s.store)
 	s.mu.RUnlock()
 	now := s.now()
-	if err := scanStoreRoots(ctx, &store, filepath.Join(s.cfg.home, ".claude"), codexRoot(s.cfg.home), s.cfg.Pricing, now); err != nil {
+	s.pollLimits(ctx, &store, now)
+	s.mu.Lock()
+	s.store.Limits = store.Limits
+	s.mu.Unlock()
+	if err := scanAccounts(ctx, &store, s.homes, s.cfg.Pricing, now); err != nil {
 		return err
-	}
-	if now.Sub(s.lastClaude) >= 5*time.Minute {
-		refreshClaudeQuota(ctx, &store, filepath.Join(s.cfg.home, ".claude", ".credentials.json"), s.client, now)
-		s.lastClaude = now
 	}
 	store.UpdatedAt = now.UTC()
 	pruneStore(&store, now)
@@ -413,6 +414,9 @@ func scanUsageRoots(claudeRoot, codexRootPath string, pricing pricingConfig, now
 }
 
 func scanStoreRoots(ctx context.Context, store *usageStore, claudeRoot, codexRootPath string, pricing pricingConfig, now time.Time) error {
+	return scanAccounts(ctx, store, []accountHome{{Path: claudeRoot, Provider: "claude"}, {Path: codexRootPath, Provider: "codex"}}, pricing, now)
+}
+func scanAccounts(ctx context.Context, store *usageStore, homes []accountHome, pricing pricingConfig, now time.Time) error {
 	if store.Files == nil {
 		store.Files = map[string]usageFile{}
 	}
@@ -461,11 +465,14 @@ func scanStoreRoots(ctx context.Context, store *usageStore, claudeRoot, codexRoo
 			return nil
 		})
 	}
-	if err := walk(claudeRoot, "claude"); err != nil {
-		return err
-	}
-	if err := walk(filepath.Join(codexRootPath, "sessions"), "codex"); err != nil {
-		return err
+	for _, h := range homes {
+		root := h.Path
+		if h.Provider == "codex" {
+			root = filepath.Join(root, "sessions")
+		}
+		if err := walk(root, h.Provider); err != nil {
+			return err
+		}
 	}
 	for path := range store.Files {
 		if !seen[path] {
@@ -838,15 +845,7 @@ func readClaudeCredentials(ctx context.Context, path string) ([]byte, error) {
 	return []byte(out), nil
 }
 
-func refreshClaudeQuota(ctx context.Context, store *usageStore, credentialsPath string, client *http.Client, now time.Time) {
-	b, err := readClaudeCredentials(ctx, credentialsPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return
-		}
-		store.ClaudeQuota.Error = "could not read Claude login"
-		return
-	}
+func refreshClaudeQuota(ctx context.Context, store *usageStore, b []byte, client *http.Client, now time.Time) string {
 	var credentials struct {
 		Claude struct {
 			AccessToken string  `json:"accessToken"`
@@ -855,40 +854,40 @@ func refreshClaudeQuota(ctx context.Context, store *usageStore, credentialsPath 
 	}
 	if json.Unmarshal(b, &credentials) != nil || credentials.Claude.AccessToken == "" {
 		store.ClaudeQuota.Error = "Claude login is unavailable"
-		return
+		return "signedOut"
 	}
 	if credentials.Claude.ExpiresAt > 0 && now.UnixMilli() >= int64(credentials.Claude.ExpiresAt) {
 		store.ClaudeQuota.Error = "open Claude Code once to refresh the login"
-		return
+		return "signedOut"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.anthropic.com/api/oauth/usage", nil)
 	if err != nil {
-		return
+		return "error"
 	}
 	req.Header.Set("Authorization", "Bearer "+credentials.Claude.AccessToken)
 	req.Header.Set("anthropic-beta", "oauth-2025-04-20")
 	response, err := client.Do(req)
 	if err != nil {
 		store.ClaudeQuota.Error = "Claude quota is temporarily unavailable"
-		return
+		return "error"
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusTooManyRequests {
 		store.ClaudeQuota.Error = "Claude quota is rate limited, last sample kept"
-		return
+		return "limited"
 	}
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
 		store.ClaudeQuota.Error = "open Claude Code once to refresh the login"
-		return
+		return "signedOut"
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		store.ClaudeQuota.Error = "Claude quota is temporarily unavailable"
-		return
+		return "error"
 	}
 	var payload claudeQuotaResponse
 	if json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&payload) != nil {
 		store.ClaudeQuota.Error = "Claude quota response was invalid"
-		return
+		return "error"
 	}
 	store.ClaudeQuota = claudeQuotaState{
 		FiveHour:  quotaWindow{Pct: payload.FiveHour.Pct, ResetsAt: payload.FiveHour.ResetsAt},
@@ -903,6 +902,7 @@ func refreshClaudeQuota(ctx context.Context, store *usageStore, credentialsPath 
 	}
 	store.QuotaHistory = appendQuotaSample(store.QuotaHistory, "claude", "fiveHour", store.ClaudeQuota.FiveHour, now)
 	store.QuotaHistory = appendQuotaSample(store.QuotaHistory, "claude", "sevenDay", store.ClaudeQuota.SevenDay, now)
+	return "ok"
 }
 
 func appendQuotaSample(history []quotaSample, provider, window string, quota quotaWindow, now time.Time) []quotaSample {

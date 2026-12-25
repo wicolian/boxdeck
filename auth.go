@@ -75,6 +75,9 @@ func (a *app) authed(r *http.Request) bool {
 	if a.tokenAuthed(r) {
 		return true
 	}
+	return a.ownerCookie(r)
+}
+func (a *app) ownerCookie(r *http.Request) bool {
 	c, err := r.Cookie("boxdeck")
 	if err != nil {
 		return false
