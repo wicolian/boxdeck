@@ -320,8 +320,9 @@ opt-in announcements and confirmed T3 actions.
 
 Alerts watch agent input waits, stuck terminal panes, usage limits, quotas, box
 health, watched processes, app exits and shell probes. They are recorded locally
-even during quiet hours. Notifications are off by default. Alerts are deduplicated
-for 15 minutes and the inbox is capped at 5000 records kept for 30 days.
+even during quiet hours. Notifications are off by default. An unresolved alert collects repeats for the same machine, rule and subject.
+Recovery closes the alert and preserves its history. Repeat pushes are suppressed
+for 15 minutes. The inbox is capped at 5000 records with 30-day history.
 
 Native phone push is the first choice. Build and install the iOS app, create an
 APNs key, then enter the Key ID, Team ID, bundle ID, environment, and `.p8` file

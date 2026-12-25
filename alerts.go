@@ -184,6 +184,8 @@ type AlertAction struct {
 }
 
 type Alert struct {
+	QuotaResetAt int64         `json:"quotaResetAt,omitempty"`
+	Group        string        `json:"group"`
 	ID           string        `json:"id"`
 	Box          string        `json:"box"`
 	Rule         string        `json:"rule"`
@@ -235,16 +237,22 @@ type alertActivity struct {
 }
 
 type alertSnapshot struct {
-	Box       string
-	Agents    []agentInfo
-	Tails     map[string]string
-	Boxes     []boxCard
-	Usage     usageResponse
-	Processes []process
-	Apps      []appView
+	QuotaHistory []quotaSample
+	CodexQuotaAt time.Time
+	Box          string
+	Agents       []agentInfo
+	Tails        map[string]string
+	Boxes        []boxCard
+	Usage        usageResponse
+	Processes    []process
+	Apps         []appView
 }
 
 type alertManager struct {
+	secret        []byte
+	boxURLs       map[string]string
+	migrated      bool
+	conditions    map[string]bool
 	mintAction    func(alertID string) string
 	sendAPNS      func(context.Context, pushDevice, Alert) error
 	push          *pushRegistry
@@ -261,6 +269,7 @@ type alertManager struct {
 	delivery      map[string]alertDelivery
 	activity      map[string]alertActivity
 	boxFailures   map[string]int
+	boxProblem    map[string]string
 	boxPressure   map[string]time.Time
 	boxReachable  map[string]bool
 	agentStates   map[string]string
@@ -315,11 +324,14 @@ func alertConfigFromConfig(cfg config) alertConfig {
 	return value
 }
 
-func newAlertManager(cfg config) *alertManager {
-	return newAlertManagerAt(alertConfigFromConfig(cfg), filepath.Join(cfg.home, ".local", "share", "boxdeck", "alerts.json"))
+func newAlertManager(cfg config, secret []byte) *alertManager {
+	return loadAlertManager(alertConfigFromConfig(cfg), filepath.Join(cfg.home, ".local", "share", "boxdeck", "alerts.json"), secret, cfg.Boxes)
 }
 
 func newAlertManagerAt(cfg alertConfig, path string) *alertManager {
+	return loadAlertManager(cfg, path, nil, nil)
+}
+func loadAlertManager(cfg alertConfig, path string, secret []byte, boxes []boxConfig) *alertManager {
 	if !cfg.RulesComplete {
 		cfg.Rules = normalizeAlertRules(cfg.Rules)
 	}
@@ -329,6 +341,13 @@ func newAlertManagerAt(cfg alertConfig, path string) *alertManager {
 		boxFailures: map[string]int{}, boxPressure: map[string]time.Time{}, boxReachable: map[string]bool{},
 		agentStates: map[string]string{}, probeStates: map[string]*alertProbeState{},
 		processSeen: map[int]bool{}, processRaised: map[int]bool{}, appRaised: map[string]bool{}, now: time.Now,
+	}
+	m.secret = secret
+	m.boxURLs = map[string]string{}
+	m.conditions = map[string]bool{}
+	m.boxProblem = map[string]string{}
+	for _, box := range boxes {
+		m.boxURLs[box.Name] = box.URL
 	}
 	m.load()
 	return m
@@ -349,15 +368,14 @@ func (m *alertManager) load() {
 		if alert == nil || alert.ID == "" {
 			continue
 		}
-		if alert.Subject == "" {
-			alert.Subject = alert.Title
-		}
+
 		if alert.LastAt.IsZero() {
 			alert.LastAt = alert.At
 		}
 		m.alerts[alert.ID] = alert
 	}
 	m.events, m.nextID, m.disarmed = stored.Events, stored.NextID, stored.Disarmed
+	m.restoreGroups()
 	for _, event := range m.events {
 		if event.ID >= m.nextID {
 			m.nextID = event.ID + 1
@@ -396,7 +414,7 @@ func (m *alertManager) persistLocked() error {
 func (m *alertManager) pruneLocked(now time.Time) {
 	cutoff := now.Add(-30 * 24 * time.Hour)
 	for id, alert := range m.alerts {
-		if alert.At.Before(cutoff) {
+		if alert.State == "resolved" && alert.At.Before(cutoff) {
 			delete(m.alerts, id)
 		}
 	}
@@ -416,19 +434,30 @@ func (m *alertManager) pruneLocked(now time.Time) {
 }
 
 func (m *alertManager) recordEventLocked(eventType string, alert *Alert, data object) alertEvent {
+	event := m.appendEventLocked(eventType, alert, data)
+	m.publishEventLocked(event)
+	return event
+}
+func (m *alertManager) appendEventLocked(eventType string, alert *Alert, data object) alertEvent {
+	if alert != nil {
+		snapshot := *alert
+		alert = &snapshot
+	}
 	event := alertEvent{ID: m.nextID, Type: eventType, At: m.now(), Alert: alert, Data: data}
 	if m.nextID == 0 {
 		event.ID = 1
 	}
 	m.nextID = event.ID + 1
 	m.events = append(m.events, event)
+	return event
+}
+func (m *alertManager) publishEventLocked(event alertEvent) {
 	for subscriber := range m.subs {
 		select {
 		case subscriber <- event:
 		default:
 		}
 	}
-	return event
 }
 
 func (m *alertManager) raise(input Alert) (Alert, bool) {
@@ -453,19 +482,28 @@ func (m *alertManager) raise(input Alert) (Alert, bool) {
 	if input.Link == "" {
 		input.Link = alertLink(input.Rule, input.Subject)
 	}
+	input.Group = m.group(input.Box, input.Rule, input.Subject)
 	input.LastAt = input.At
 	m.mu.Lock()
 	now := m.now()
 	m.pruneLocked(now)
 	var existing *Alert
+	recent := false
 	for _, alert := range m.alerts {
-		if alert.Rule == input.Rule && alert.Box == input.Box && alert.Subject == input.Subject && now.Sub(alert.LastAt) < 15*time.Minute && alert.State != "resolved" {
+		if alert.Group != input.Group {
+			continue
+		}
+		if alert.State != "resolved" {
 			existing = alert
 			break
+		}
+		if now.Sub(alert.LastAt) < 15*time.Minute {
+			recent = true
 		}
 	}
 	if existing != nil {
 		existing.Count++
+		existing.QuotaResetAt = input.QuotaResetAt
 		existing.At, existing.LastAt, existing.Title, existing.Body = input.At, input.At, input.Title, input.Body
 		if len(input.Actions) > 0 {
 			existing.Actions = input.Actions
@@ -477,7 +515,7 @@ func (m *alertManager) raise(input Alert) (Alert, bool) {
 		m.recordEventLocked("alert", &copy, nil)
 		_ = m.persistLocked()
 		m.mu.Unlock()
-		return copy, m.shouldDeliver(copy)
+		return copy, false
 	}
 	if input.ID == "" {
 		input.ID = fmt.Sprintf("a-%d-%d", input.At.UnixNano(), m.nextID)
@@ -496,19 +534,13 @@ func (m *alertManager) raise(input Alert) (Alert, bool) {
 	m.alerts[input.ID] = &copy
 	m.recordEventLocked("alert", &copy, nil)
 	_ = m.persistLocked()
-	deliver := m.shouldDeliverLocked(copy)
+	deliver := copy.State != "resolved" && !recent && m.shouldDeliverLocked(copy)
 	sinks := append([]alertSink(nil), m.cfg.Sinks...)
 	m.mu.Unlock()
 	if deliver && len(sinks) > 0 {
 		go m.deliver(context.Background(), sinks, copy)
 	}
 	return copy, deliver
-}
-
-func (m *alertManager) shouldDeliver(alert Alert) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.shouldDeliverLocked(alert)
 }
 
 func (m *alertManager) shouldDeliverLocked(alert Alert) bool {
@@ -693,6 +725,7 @@ func (m *alertManager) evaluate(snapshot alertSnapshot) {
 		rules = defaultAlertRules()
 	}
 	seen := map[string]bool{}
+	active := map[string]bool{}
 	for _, agent := range snapshot.Agents {
 		subject := agent.Pane
 		if subject == "" {
@@ -708,6 +741,9 @@ func (m *alertManager) evaluate(snapshot alertSnapshot) {
 			tail = snapshot.Tails[agent.PaneID]
 		}
 		needs := status == "waiting" || status == "blocked" || status == "needs_you" || paneNeedsInput(tail)
+		if needs {
+			active[m.group(snapshot.Box, "agent_needs_you", subject)] = true
+		}
 		if needs && rules.AgentNeedsYou {
 			key := "needs:" + subject
 			if m.conditionFirst(key) {
@@ -716,7 +752,11 @@ func (m *alertManager) evaluate(snapshot alertSnapshot) {
 		} else {
 			m.conditionClear("needs:" + subject)
 		}
-		if rules.AgentLimit && alertLimitRE.MatchString(tail+" "+agent.Status) {
+		limited := alertLimitRE.MatchString(tail + " " + agent.Status)
+		if limited {
+			active[m.group(snapshot.Box, "agent_limit", subject)] = true
+		}
+		if rules.AgentLimit && limited {
 			key := "limit:" + subject
 			if m.conditionFirst(key) {
 				m.raise(Alert{Box: snapshot.Box, Rule: "agent_limit", Subject: subject, Severity: "warning", Title: "Agent limit reached", Body: subject + " reported a usage or session limit", Link: "#/agents?pane=" + urlQuerySubject(subject), Actions: agentActions(subject)})
@@ -729,6 +769,10 @@ func (m *alertManager) evaluate(snapshot alertSnapshot) {
 		m.mu.Lock()
 		activity := m.activity[subject]
 		signature := tail
+		if !working {
+			activity.Changed = now
+			activity.Stuck = false
+		}
 		if signature != activity.Signature {
 			activity.Signature, activity.Changed, activity.Stuck = signature, now, false
 		}
@@ -740,7 +784,11 @@ func (m *alertManager) evaluate(snapshot alertSnapshot) {
 		m.activity[subject] = activity
 		m.mu.Unlock()
 		hasTerminal := tail != "" || agent.Kind == "tmux"
-		if working && rules.AgentStuck && hasTerminal && now.Sub(activity.Changed) >= time.Duration(maxInt(rules.StuckMinutes, 10))*time.Minute && !activity.Stuck {
+		stuck := working && hasTerminal && now.Sub(activity.Changed) >= time.Duration(maxInt(rules.StuckMinutes, 10))*time.Minute
+		if stuck {
+			active[m.group(snapshot.Box, "agent_stuck", subject)] = true
+		}
+		if stuck && rules.AgentStuck && !activity.Stuck {
 			m.mu.Lock()
 			current := m.activity[subject]
 			current.Stuck = true
@@ -757,12 +805,15 @@ func (m *alertManager) evaluate(snapshot alertSnapshot) {
 		if !seen[subject] {
 			delete(m.activity, subject)
 			delete(m.agentStates, subject)
+			delete(m.conditions, "needs:"+subject)
+			delete(m.conditions, "limit:"+subject)
 		}
 	}
 	m.mu.Unlock()
 	m.evaluateBoxes(snapshot, rules, now)
 	m.evaluateQuota(snapshot, rules)
 	m.evaluateProcesses(snapshot, rules)
+	m.recoverSnapshot(snapshot, rules, active)
 }
 
 func agentActions(subject string) []AlertAction {
@@ -777,16 +828,16 @@ func agentActions(subject string) []AlertAction {
 func (m *alertManager) conditionFirst(key string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.activity[key].Stuck {
+	if m.conditions[key] {
 		return false
 	}
-	m.activity[key] = alertActivity{Stuck: true}
+	m.conditions[key] = true
 	return true
 }
 
 func (m *alertManager) conditionClear(key string) {
 	m.mu.Lock()
-	delete(m.activity, key)
+	delete(m.conditions, key)
 	m.mu.Unlock()
 }
 
@@ -811,20 +862,20 @@ func (m *alertManager) evaluateBoxes(snapshot alertSnapshot, rules alertRules, n
 		}
 		threshold := maxInt(rules.UnreachableChecks, 3)
 		if !box.OK && rules.BoxUnreachable && failures == threshold {
-			m.raise(Alert{Box: box.Name, Rule: "box_unreachable", Subject: key, Severity: "critical", Title: "Box unreachable", Body: box.Name + " failed " + strconv.Itoa(failures) + " health checks", Link: "#/boxes"})
+			m.raise(Alert{Box: box.Name, Rule: "box_unreachable", Subject: key, Severity: "warning", Title: "Box unreachable", Body: box.Name + " failed " + strconv.Itoa(failures) + " health checks", Link: "#/boxes"})
 		}
-		if box.OK && rules.BoxPressure {
+		if box.OK && rules.BoxPressure && len(box.Health) > 0 {
 			reason := pressureReason(box.Health, rules)
 			m.mu.Lock()
-			started := m.boxPressure[key]
-			if reason == "" {
-				delete(m.boxPressure, key)
-			} else if started.IsZero() {
+			if previous := m.boxProblem[key]; reason != previous {
+				delete(m.conditions, "pressure:"+key+":"+previous)
+				m.boxProblem[key] = reason
 				m.boxPressure[key] = now
-				started = now
 			}
+			started := m.boxPressure[key]
 			m.mu.Unlock()
-			if reason != "" && !started.IsZero() && now.Sub(started) >= time.Duration(maxInt(rules.PressureMinutes, 5))*time.Minute {
+
+			if reason != "" && !started.IsZero() && now.Sub(started) >= time.Duration(maxInt(rules.PressureMinutes, 5))*time.Minute && m.conditionFirst("pressure:"+key+":"+reason) {
 				m.raise(Alert{Box: box.Name, Rule: "box_pressure", Subject: key + ":" + reason, Severity: "warning", Title: "Box under pressure", Body: box.Name + ": " + reason, Link: "#/boxes"})
 			}
 		}
@@ -882,17 +933,27 @@ func pressureReason(health object, rules alertRules) string {
 }
 
 func (m *alertManager) evaluateQuota(snapshot alertSnapshot, rules alertRules) {
+	m.recoverQuota(snapshot, rules)
 	if !rules.QuotaHigh {
 		return
 	}
 	for provider, usage := range snapshot.Usage.Providers {
-		if usage.Quota == nil {
+		if usage.Quota == nil || usage.Quota.Error != "" {
 			continue
 		}
 		for label, window := range map[string]*quotaWindow{"5h": usage.Quota.FiveHour, "7d": usage.Quota.SevenDay} {
-			if window != nil && window.Pct > maxFloat(rules.QuotaPercent, 90) {
-				subject := provider + ":" + label
-				m.raise(Alert{Box: snapshot.Box, Rule: "quota_high", Subject: subject, Severity: "warning", Title: "Quota is high", Body: provider + " " + label + " is at " + strconv.FormatFloat(window.Pct, 'f', 0, 64) + "%", Link: "#/usage"})
+			if window == nil {
+				continue
+			}
+			subject := provider + ":" + label
+			group := m.group(snapshot.Box, "quota_high", subject)
+			reset := mindTime(window.ResetsAt)
+			if (reset != 0 && reset <= m.now().UnixMilli()) || window.Pct <= maxFloat(rules.QuotaPercent, 90) {
+				m.conditionClear("quota:" + group)
+				continue
+			}
+			if m.conditionFirst("quota:" + group) {
+				m.raise(Alert{Box: snapshot.Box, Rule: "quota_high", Subject: subject, QuotaResetAt: reset, Severity: "warning", Title: "Quota is high", Body: provider + " " + label + " is at " + strconv.FormatFloat(window.Pct, 'f', 0, 64) + "%", Link: "#/usage"})
 			}
 		}
 	}
@@ -916,6 +977,7 @@ func (m *alertManager) evaluateProcesses(snapshot alertSnapshot, rules alertRule
 		current[process.PID] = true
 	}
 	m.mu.Lock()
+	var exited []int
 	watched := append([]int(nil), m.cfg.WatchPIDs...)
 	for _, pid := range watched {
 		if current[pid] {
@@ -923,12 +985,21 @@ func (m *alertManager) evaluateProcesses(snapshot alertSnapshot, rules alertRule
 			delete(m.processRaised, pid)
 		} else if m.processSeen[pid] && !m.processRaised[pid] {
 			m.processRaised[pid] = true
-			go m.raise(Alert{Box: snapshot.Box, Rule: "process_died", Subject: strconv.Itoa(pid), Severity: "critical", Title: "Watched process exited", Body: "PID " + strconv.Itoa(pid) + " is no longer running", Link: "#/processes"})
+			exited = append(exited, pid)
 		}
 	}
 	apps := append([]string(nil), m.cfg.WatchApps...)
 	m.mu.Unlock()
+	for _, pid := range exited {
+		m.raise(Alert{Box: snapshot.Box, Rule: "process_died", Subject: strconv.Itoa(pid), Severity: "critical", Title: "Watched process exited", Body: "PID " + strconv.Itoa(pid) + " is no longer running", Link: "#/processes"})
+	}
 	for _, view := range snapshot.Apps {
+		if view.Running {
+			m.mu.Lock()
+			delete(m.appRaised, view.ID)
+			m.mu.Unlock()
+			continue
+		}
 		if view.ExitCode == nil || *view.ExitCode == 0 || !alertContainsString(apps, view.ID) {
 			continue
 		}
@@ -1045,8 +1116,12 @@ func (m *alertManager) recordProbeResult(probe alertProbe, failed bool, detail s
 	if failed && !previous {
 		m.raise(Alert{Rule: "probe_failed", Subject: probe.Name, Severity: "critical", Title: "Probe failed", Body: probe.Name + ": " + detail, Link: "#/overview"})
 	}
+	if !failed {
+		group := m.group("", "probe_failed", probe.Name)
+		m.recoverMatching(func(a *Alert) bool { return a.Group == group })
+	}
 	if !failed && previous {
-		m.raise(Alert{Rule: "probe_failed", Subject: probe.Name + ":recovery", Severity: "info", Title: "Probe recovered", Body: probe.Name + " is healthy again", Link: "#/overview"})
+		m.raise(Alert{State: "resolved", Rule: "probe_failed", Subject: probe.Name + ":recovery", Severity: "info", Title: "Probe recovered", Body: probe.Name + " is healthy again", Link: "#/overview"})
 	}
 }
 
@@ -1302,7 +1377,11 @@ func (a *app) alertSnapshot() alertSnapshot {
 		}
 	}
 	boxes := a.boxes(a.ctx)
-	return alertSnapshot{Box: a.cfg.Host, Agents: agents, Tails: tails, Boxes: boxes, Usage: a.usage.snapshot(a.ctx, 7), Processes: procs, Apps: a.apps.snapshot()}
+	usage := a.usage.snapshot(a.ctx, 7)
+	a.usage.mu.RLock()
+	history, codexAt := a.usage.store.QuotaHistory, a.usage.store.CodexQuotaAt
+	a.usage.mu.RUnlock()
+	return alertSnapshot{Box: a.cfg.Host, Agents: agents, Tails: tails, Boxes: boxes, Usage: usage, QuotaHistory: history, CodexQuotaAt: codexAt, Processes: procs, Apps: a.apps.snapshot()}
 }
 
 func (a *app) startAlerts() {

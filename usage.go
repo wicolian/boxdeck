@@ -53,6 +53,11 @@ type usageEvent struct {
 }
 
 type usageFile struct {
+	last    time.Time
+	packed  string
+	ModTime int64        `json:"mtime,omitempty"`
+	Cursor  *usageCursor `json:"cursor,omitempty"`
+
 	Provider   string       `json:"provider"`
 	Size       int64        `json:"size"`
 	Offset     int64        `json:"offset"`
@@ -106,10 +111,14 @@ type quotaSample struct {
 }
 
 type usageStore struct {
+	dirty   bool
+	indexed bool
+	compact bool
+
 	Limits       map[string]limitSample `json:"limits,omitempty"`
 	Version      int                    `json:"version"`
 	UpdatedAt    time.Time              `json:"updatedAt"`
-	Files        map[string]usageFile   `json:"files"`
+	Files        map[string]usageFile   `json:"files,omitempty"`
 	Days         map[string]usageDay    `json:"days"`
 	CodexQuota   codexQuota             `json:"codexQuota"`
 	CodexQuotaAt time.Time              `json:"codexQuotaAt,omitempty"`
@@ -183,6 +192,10 @@ type usageResponse struct {
 }
 
 type usageService struct {
+	saveMu    sync.Mutex
+	stopped   bool
+	lastSave  time.Time
+	runCtx    context.Context
 	cfg       config
 	path      string
 	mu        sync.RWMutex
@@ -213,6 +226,11 @@ func emptyUsageStore() usageStore {
 }
 
 func (s *usageService) start(ctx context.Context) {
+	s.removeAbandonedSaves()
+	if ctx.Err() != nil {
+		return
+	}
+	s.runCtx = ctx
 	s.started.Store(true)
 	go func() {
 		ticker := time.NewTicker(time.Minute)
@@ -257,11 +275,14 @@ func (s *usageService) snapshot(ctx context.Context, days int) usageResponse {
 	if s.started.Load() {
 		lastScan := time.Unix(0, s.lastScan.Load())
 		if s.lastScan.Load() == 0 || s.now().Sub(lastScan) >= usageSnapshotScanGap {
+			if s.runCtx != nil {
+				ctx = s.runCtx
+			}
 			s.ensureScan(ctx)
 		}
 	}
 	s.mu.RLock()
-	store := cloneUsageStore(s.store)
+	store := s.store
 	s.mu.RUnlock()
 	if days < 1 {
 		days = 1
@@ -310,6 +331,7 @@ func (s *usageService) scan(ctx context.Context) error {
 	store := cloneUsageStore(s.store)
 	s.mu.RUnlock()
 	now := s.now()
+	store.compact = true
 	s.pollLimits(ctx, &store, now)
 	s.mu.Lock()
 	s.store.Limits = store.Limits
@@ -319,8 +341,11 @@ func (s *usageService) scan(ctx context.Context) error {
 	}
 	store.UpdatedAt = now.UTC()
 	pruneStore(&store, now)
-	if err := saveUsageStore(s.path, store); err != nil {
-		return err
+	if store.dirty || now.Sub(s.lastSave) >= 5*time.Minute {
+		if err := s.save(ctx, store); err != nil {
+			return err
+		}
+		s.lastSave = now
 	}
 	s.mu.Lock()
 	s.store = store
@@ -341,15 +366,16 @@ func codexRoot(home string) string {
 const usageStoreVersion = 2
 
 func loadUsageStore(path string) (usageStore, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return emptyUsageStore(), nil
 		}
 		return usageStore{}, err
 	}
-	var store usageStore
-	if err := json.Unmarshal(b, &store); err != nil {
+	defer f.Close()
+	store, err := readUsageJSON(f)
+	if err != nil {
 		return usageStore{}, err
 	}
 	if store.Version < usageStoreVersion {
@@ -370,14 +396,58 @@ func loadUsageStore(path string) (usageStore, error) {
 	return store, nil
 }
 
+// Allow an atomic replacement already in progress to finish. Scans still
+// reading logs cannot start a new write after this barrier.
+func (s *usageService) stop() {
+	s.saveMu.Lock()
+	s.stopped = true
+	s.saveMu.Unlock()
+}
+
+func (s *usageService) save(ctx context.Context, store usageStore) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	if s.stopped || ctx.Err() != nil {
+		return context.Canceled
+	}
+	return saveUsageStore(s.path, store)
+}
+
+func (s *usageService) removeAbandonedSaves() {
+	dir := filepath.Dir(s.path)
+	if real, e := filepath.EvalSymlinks(dir); e != nil || real != dir {
+		return
+	}
+	root, e := os.OpenRoot(dir)
+	if e != nil {
+		return
+	}
+	defer root.Close()
+	names, e := fs.ReadDir(root.FS(), ".")
+	if e != nil {
+		return
+	}
+	cutoff := s.now().Add(-10 * time.Minute)
+	for _, entry := range names {
+		name := entry.Name()
+		if ok, _ := filepath.Match(".usage-*.tmp", name); !ok {
+			continue
+		}
+		info, e := root.Lstat(name)
+		if e != nil || !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if e = root.Remove(name); e != nil && !os.IsNotExist(e) {
+			log.Print("usage: could not remove an abandoned save")
+		}
+	}
+}
+
 func saveUsageStore(path string, store usageStore) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(store, "", "  ")
-	if err != nil {
-		return err
-	}
+
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".usage-*.tmp")
 	if err != nil {
 		return err
@@ -388,7 +458,7 @@ func saveUsageStore(path string, store usageStore) error {
 		tmp.Close()
 		return err
 	}
-	if _, err := tmp.Write(b); err != nil {
+	if err := writeUsageJSON(tmp, store); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -420,6 +490,7 @@ func scanAccounts(ctx context.Context, store *usageStore, homes []accountHome, p
 	if store.Files == nil {
 		store.Files = map[string]usageFile{}
 	}
+	store.dirty = !store.indexed
 	seen := map[string]bool{}
 	walk := func(root, provider string) error {
 		return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
@@ -448,16 +519,26 @@ func scanAccounts(ctx context.Context, store *usageStore, homes []accountHome, p
 			key := filepath.Clean(path)
 			seen[key] = true
 			previous, ok := store.Files[key]
-			if ok && previous.Size == info.Size() && previous.Offset == info.Size() {
+			if ok && previous.Size == info.Size() && previous.Offset == info.Size() && (previous.ModTime == 0 || previous.ModTime == info.ModTime().UnixNano()) {
+				if previous.ModTime == 0 {
+					previous.ModTime = info.ModTime().UnixNano()
+					store.Files[key] = previous
+				}
 				return nil
 			}
-			updated, err := parseUsageFile(key, provider)
+			updated, err := parseUsageFile(key, provider, previous, info.Size())
 			if err != nil {
 				// One unreadable file must not stop the scan or force a full reparse of every
 				// other file on the next tick. Record it at its current size so it is retried
 				// only when it changes.
 				log.Printf("usage: skip %s: %v", key, err)
 				updated = usageFile{Provider: provider, Events: []usageEvent{}}
+			}
+			store.dirty = true
+			updated.ModTime = info.ModTime().UnixNano()
+			updated.updateLast()
+			if store.compact {
+				updated.pack()
 			}
 			updated.Size = info.Size()
 			updated.Offset = info.Size()
@@ -476,24 +557,51 @@ func scanAccounts(ctx context.Context, store *usageStore, homes []accountHome, p
 	}
 	for path := range store.Files {
 		if !seen[path] {
+			store.dirty = true
 			delete(store.Files, path)
 		}
 	}
-	rebuildDays(store, pricing, now)
+	if store.dirty {
+		rebuildDays(store, pricing, now)
+		store.indexed = true
+	} else {
+		store.refreshCodexQuota(now)
+	}
 	return nil
 }
 
-func parseUsageFile(path, provider string) (usageFile, error) {
+func parseUsageFile(path, provider string, previous usageFile, size int64) (usageFile, error) {
 	file := usageFile{Provider: provider, Events: []usageEvent{}}
 	f, err := os.Open(path)
 	if err != nil {
 		return file, err
 	}
 	defer f.Close()
-	scanner := newLineScanner(io.LimitReader(f, 128<<20), 8<<20)
+	// Bound this read to the observed size. Bytes appended concurrently
+	// belong to the next scan. Keep the existing per-file ceiling.
+	end := min(size, int64(128<<20))
+	var start int64
+	var cursor usageCursor
+	if previous.Provider == provider && previous.Offset > 0 && size > previous.Offset && previous.Cursor != nil && previous.Offset < end && usageBoundary(f, previous.Offset) == previous.Cursor.Boundary && previous.Cursor.Boundary != "" {
+		start = previous.Offset
+		cursor = *previous.Cursor
+	} else {
+		previous = usageFile{}
+	}
+	cursor.Boundary = usageBoundary(f, end)
+	file.Cursor = &cursor
+	scanner := newLineScanner(io.NewSectionReader(f, start, end-start), 8<<20)
 	if provider == "claude" {
 		messages := map[string]usageEvent{}
 		anonymous := 0
+		for event := range previous.events {
+			id := event.ID
+			if id == "" {
+				anonymous++
+				id = fmt.Sprintf("anonymous-%d", anonymous)
+			}
+			messages[id] = event
+		}
 		for scanner.Scan() {
 			var raw map[string]json.RawMessage
 			if json.Unmarshal(scanner.Bytes(), &raw) != nil {
@@ -547,13 +655,12 @@ func parseUsageFile(path, provider string) (usageFile, error) {
 			file.Events = append(file.Events, event)
 		}
 	} else {
-		model := ""
-		tier := ""
-		var prevTotal tokenTotals
+		model, tier, prevTotal := cursor.Model, cursor.Tier, cursor.Total
 		turns := map[string]tokenTotals{}
-		var latest usageEvent
-		var latestAt time.Time
-		var latestQuota codexQuota
+		for _, event := range previous.Events {
+			turns[event.Model] = event.Tokens
+		}
+		latestAt, latestQuota := previous.QuotaAt, previous.CodexQuota
 		for scanner.Scan() {
 			var raw struct {
 				Timestamp string          `json:"timestamp"`
@@ -634,7 +741,7 @@ func parseUsageFile(path, provider string) (usageFile, error) {
 					key += "+long"
 				}
 				turns[key] = turns[key].plus(delta)
-				latest = usageEvent{Model: model, Timestamp: when, Tokens: total}
+
 				for name, window := range payload.RateLimits {
 					reset := ""
 					if window.ResetsAt > 0 {
@@ -654,10 +761,11 @@ func parseUsageFile(path, provider string) (usageFile, error) {
 		if err := scanner.Err(); err != nil {
 			return file, err
 		}
+		cursor.Model, cursor.Tier, cursor.Total = model, tier, prevTotal
 		if !latestAt.IsZero() {
 			file.Events = nil
 			for key, tokens := range turns {
-				file.Events = append(file.Events, usageEvent{Model: key, Timestamp: latest.Timestamp, Tokens: tokens})
+				file.Events = append(file.Events, usageEvent{Model: key, Timestamp: latestAt, Tokens: tokens})
 			}
 			sort.Slice(file.Events, func(i, j int) bool { return file.Events[i].Model < file.Events[j].Model })
 			file.CodexQuota = latestQuota
@@ -679,25 +787,23 @@ func cleanModel(model string) string {
 // It is rebuilt from Codex files on every changed-file parse.
 func (f usageFile) quota() codexQuota { return f.CodexQuota }
 
-func rebuildDays(store *usageStore, pricing pricingConfig, now time.Time) {
+func rebuildDays(store *usageStore, cfg pricingConfig, now time.Time) {
 	store.Days = map[string]usageDay{}
 	sessionSeen := map[string]map[string]bool{}
-	store.CodexQuota = codexQuota{}
-	store.CodexQuotaAt = time.Time{}
 	// Sorted, so a parent session (s1.jsonl) keeps a message before its forks (s1/subagents/...).
 	paths := make([]string, 0, len(store.Files))
 	for path := range store.Files {
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
+	prices := map[string]pricing{}
 	claudeSeen := map[string]bool{}
+
 	for _, path := range paths {
 		file := store.Files[path]
-		if file.Provider == "codex" && file.quota().Present && file.QuotaAt.After(now.Add(-24*time.Hour)) && (store.CodexQuotaAt.IsZero() || file.QuotaAt.After(store.CodexQuotaAt)) {
-			store.CodexQuota = file.quota()
-			store.CodexQuotaAt = file.QuotaAt
-		}
-		for _, event := range file.Events {
+		var currentDay time.Time
+		var day, key string
+		for event := range file.events {
 			if event.Tokens.In == 0 && event.Tokens.CachedIn == 0 && event.Tokens.CacheWrite == 0 && event.Tokens.Out == 0 {
 				continue // synthetic or empty messages carry no usage and would only add noise rows
 			}
@@ -707,8 +813,11 @@ func rebuildDays(store *usageStore, pricing pricingConfig, now time.Time) {
 				}
 				claudeSeen[event.ID] = true
 			}
-			day := event.Timestamp.UTC().Format("2006-01-02")
-			key := file.Provider + "|" + day
+			if stamp := event.Timestamp.UTC().Truncate(24 * time.Hour); day == "" || stamp != currentDay {
+				currentDay = stamp
+				day = stamp.Format("2006-01-02")
+				key = file.Provider + "|" + day
+			}
 			row := store.Days[key]
 			row.Provider = file.Provider
 			row.Day = day
@@ -719,7 +828,11 @@ func rebuildDays(store *usageStore, pricing pricingConfig, now time.Time) {
 			model := event.Model
 			modelRow := row.Models[model]
 			modelRow.Tokens.add(event.Tokens)
-			p := pricingFor(model, pricing)
+			p, ok := prices[model]
+			if !ok {
+				p = pricingFor(model, cfg)
+				prices[model] = p
+			}
 			modelRow.CostUSD += estimateCost(event.Tokens, p)
 			modelRow.PriceSet = modelRow.PriceSet || p.Set
 			row.Models[model] = modelRow
@@ -734,10 +847,7 @@ func rebuildDays(store *usageStore, pricing pricingConfig, now time.Time) {
 			store.Days[key] = row
 		}
 	}
-	if store.CodexQuota.Present {
-		store.QuotaHistory = appendQuotaSample(store.QuotaHistory, "codex", "fiveHour", store.CodexQuota.Primary, now)
-		store.QuotaHistory = appendQuotaSample(store.QuotaHistory, "codex", "sevenDay", store.CodexQuota.Secondary, now)
-	}
+	store.refreshCodexQuota(now)
 	store.UpdatedAt = now.UTC()
 }
 
@@ -820,7 +930,13 @@ func countSessions(files map[string]usageFile, provider string, since, until tim
 		if file.Provider != provider {
 			continue
 		}
-		for _, event := range file.Events {
+		if !file.last.IsZero() && !file.last.After(until) {
+			if !file.last.Before(since) {
+				count++
+			}
+			continue
+		}
+		for event := range file.events {
 			if !event.Timestamp.Before(since) && !event.Timestamp.After(until) {
 				count++
 				break

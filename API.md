@@ -347,7 +347,18 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
 ```
 
 Each alert contains `id`, `box`, `rule`, `severity`, `title`, `body`, `at`,
-`state`, `link` and `actions`. An action is portable UI metadata:
+`state`, `link`, `count`, `group` and `actions`. Group is an opaque identifier
+derived from the machine, rule and subject with the server secret. The raw
+subject field is private. Repeats share one unresolved record. Monitored
+conditions resolve when the corresponding observation recovers.
+
+POST `/api/alerts/resolve` with `{"ids":["a1","a2"]}` to close 1 to 2,000
+explicit IDs. The result is `{"resolved":1,"alreadyResolved":0,"unknown":1}`.
+Each distinct ID counts once. No filters or query parameters are accepted.
+Use the same signed-in origin as the individual resolve route. TVs, read-only
+bearers and single-alert action tokens cannot perform a batch.
+
+An action is portable UI metadata:
 
 ```json
 {"label":"Approve","method":"POST","path":"/api/herd/keys","body":{"pane":"w8:p1","keys":"Enter"}}
