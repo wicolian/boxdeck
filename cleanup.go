@@ -132,8 +132,13 @@ func (a *app) cleanupAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := a.cleanup
-	cookie, _ := r.Cookie("boxdeck")
-	session := fingerprint(cookie.Value)
+	var session string
+	if id := webSessionID(r); id != "" {
+		session = fingerprint("web", id)
+	} else {
+		cookie, _ := r.Cookie("boxdeck")
+		session = fingerprint(cookie.Value)
+	}
 	action := strings.TrimPrefix(r.URL.Path, cleanupPrefix)
 	if a.mind.demo {
 		jsonReply(w, 403, object{"error": "Cleanup is unavailable in demo mode"})

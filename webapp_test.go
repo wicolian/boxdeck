@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,19 +10,20 @@ import (
 	"testing"
 )
 
+const fullWebTestGrant = `"orchestration:read","orchestration:operate","settings:write","providers:manage","environment:maintain","preview:operate","diagnostics:read","terminal:read","terminal:operate","source-control:write","filesystem:read","filesystem:write","relay:read","access:read","access:write","relay:write"`
+
 func TestWebSessionIsCheckedPerRequest(t *testing.T) {
-	const grant = `"orchestration:read","orchestration:operate","settings:write","providers:manage","environment:maintain","preview:operate","diagnostics:read","terminal:read","terminal:operate","source-control:write","filesystem:read","filesystem:write","relay:read","access:read","access:write","relay:write"`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/auth/session" || r.Header.Get("Authorization") != "" {
 			t.Error("unexpected credential or path")
 			http.Error(w, "invalid", 400)
 			return
 		}
-		permissions := grant
+		permissions := fullWebTestGrant
 		switch r.Header.Get("Cookie") {
 		case "session=full":
 		case "session=partial":
-			permissions = strings.TrimSuffix(grant, `,"relay:write"`)
+			permissions = strings.TrimSuffix(fullWebTestGrant, `,"relay:write"`)
 		case "session=scoped":
 			permissions = `"orchestration:read"`
 		default:
@@ -158,4 +160,68 @@ func TestWebProxyPinsOriginAndForwarding(t *testing.T) {
 			t.Errorf("%s, %s: status %d, want %d", tc.origin, tc.path, w.Code, tc.want)
 		}
 	}
+}
+
+func TestWebOwnerBoundaries(t *testing.T) {
+	t.Setenv("BOXDECK_DEMO", "0")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie("session")
+		if r.URL.Path != "/api/auth/session" || err != nil || (c.Value != "one" && c.Value != "two") {
+			t.Error("unexpected upstream request")
+			http.Error(w, "invalid", 400)
+			return
+		}
+		fmt.Fprintf(w, `{"authenticated":true,"sessionMethod":"browser-session-cookie","sessionId":%q,"permissions":[%s]}`, c.Value, fullWebTestGrant)
+	}))
+	defer server.Close()
+	backend, _ := url.Parse(server.URL)
+	origin, _ := url.Parse("https://work.example")
+	a := cleanupFixture(t)
+	a.tv.data.Devices = []tvDevice{{ID: a.sign("display:screen")}}
+	handler := webHandler(t.TempDir(), origin, backend, a)
+	call := func(t *testing.T, method, path, cookies, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = origin.Host
+		r.Header.Set("Cookie", cookies)
+		r.Header.Set("Origin", origin.String())
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Errorf("%s %s: got %d, want %d", method, path, w.Code, want)
+		}
+		return w
+	}
+
+	t.Run("display stays on its own routes", func(t *testing.T) {
+		const mixed = "session=one; boxdeck_display=screen"
+		call(t, "GET", "/tv/state", mixed, "", 200)
+		call(t, "GET", "/tv/state", "session=one", "", 401)
+		call(t, "GET", "/api/auth/session", mixed, "", 403)
+		call(t, "GET", "/boxdeck/api/mind/reviews", "session=one", "", 200)
+		call(t, "GET", "/boxdeck/api/mind/reviews", mixed, "", 403)
+		call(t, "GET", "/boxdeck/api/mind/reviews", "session=one; boxdeck_tv=screen", "", 401)
+		call(t, "POST", "/boxdeck/api/mind/cleanup/run", mixed, "{}", 403)
+	})
+	t.Run("unknown routes stop before authentication", func(t *testing.T) {
+		call(t, "GET", "/boxdeck/api/mind/reviews/order", "", "", 404)
+		call(t, "POST", "/boxdeck/api/mind/reviews/invalid/skip", "", "{}", 404)
+		call(t, "GET", "/boxdeck/api/jarvis/say/a/b", "", "", 404)
+		call(t, "POST", "/boxdeck/api/apps/a/b/start", "", "{}", 404)
+	})
+	t.Run("voice identity", func(t *testing.T) {
+		call(t, "GET", "/boxdeck/api/jarvis/devices", "session=one", "", 200)
+	})
+	t.Run("cleanup preview is scoped to the issuing session", func(t *testing.T) {
+		const root = "/boxdeck/api/mind/cleanup/"
+		w := call(t, "GET", root+"preview", "session=one", "", 200)
+		var preview cleanupPreview
+		if json.Unmarshal(w.Body.Bytes(), &preview) != nil || preview.ID == "" {
+			t.Fatal("missing cleanup preview")
+		}
+		body := fmt.Sprintf(`{"previewId":%q,"itemIds":[]}`, preview.ID)
+		call(t, "POST", root+"run", "session=two", body, 409)
+		// Only the issuing session may get as far as validating an empty selection.
+		call(t, "POST", root+"run", "session=one", body, 400)
+	})
 }

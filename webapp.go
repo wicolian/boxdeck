@@ -50,7 +50,13 @@ func (a *app) webListener() (net.Listener, http.Handler, error) {
 	return l, webHandler(dir, origin, backend, a), nil
 }
 
+// Only webHandler can grant this identity, after a fresh upstream session check.
 type webSession struct{}
+
+func webSessionID(r *http.Request) string {
+	id, _ := r.Context().Value(webSession{}).(string)
+	return id
+}
 
 func webHandler(dir string, origin, backend *url.URL, deck http.Handler) http.Handler {
 	transport := &http.Transport{MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second}
@@ -88,6 +94,11 @@ func webHandler(dir string, origin, backend *url.URL, deck http.Handler) http.Ha
 			http.NotFound(w, r)
 			return
 		}
+		// Run the display gate before forwarding or replacing request credentials.
+		if hasDisplayCookie(r) || p == "/tv" || strings.HasPrefix(p, "/tv/") {
+			deck.ServeHTTP(w, r)
+			return
+		}
 		for _, prefix := range []string{"/api", "/ws", "/.well-known", "/oauth", "/mcp"} {
 			if p == prefix || strings.HasPrefix(p, prefix+"/") {
 				proxy.ServeHTTP(w, r)
@@ -105,8 +116,13 @@ func webHandler(dir string, origin, backend *url.URL, deck http.Handler) http.Ha
 				http.NotFound(w, r)
 				return
 			}
-			if r.Header.Get("Authorization") != "" || (r.Header.Get("Sec-Fetch-Site") != "" && r.Header.Get("Sec-Fetch-Site") != "same-origin") {
+			if len(r.Header.Values("Authorization")) > 1 || r.Header.Get("Authorization") != "" ||
+				(r.Header.Get("Sec-Fetch-Site") != "" && r.Header.Get("Sec-Fetch-Site") != "same-origin") {
 				http.Error(w, "Browser session required", 403)
+				return
+			}
+			if _, err := r.Cookie("boxdeck_tv"); err == nil {
+				http.Error(w, "Browser session required", http.StatusUnauthorized)
 				return
 			}
 			id, status := checkWebSession(client, backend, origin, r)
@@ -183,34 +199,55 @@ func webHandler(dir string, origin, backend *url.URL, deck http.Handler) http.Ha
 }
 
 func webAPI(p, method string) bool {
-	if rest, ok := strings.CutPrefix(p, "/api/mind/reviews/"); ok {
+	if rest, ok := strings.CutPrefix(p, reviewsPath+"/"); ok {
+		if rest == "order" {
+			return method == http.MethodPost
+		}
 		id, action, nested := strings.Cut(rest, "/")
+		if !reviewLeaf.MatchString(id) {
+			return false
+		}
+		if !nested {
+			return method == http.MethodGet
+		}
+		return method == http.MethodPost && slices.Contains([]string{"approve", "skip", "resume", "next"}, action)
+	}
+	if rest, ok := strings.CutPrefix(p, "/api/apps/"); ok {
+		if rest == "reload" {
+			return method == http.MethodPost
+		}
+		id, action, _ := strings.Cut(rest, "/")
 		if id == "" {
 			return false
 		}
-		if method == "GET" {
-			return !nested
+		if action == "log" {
+			return method == http.MethodGet
 		}
-		return method == "POST" && (rest == "order" || nested && slices.Contains([]string{"approve", "skip", "resume", "next"}, action))
+		return method == http.MethodPost && slices.Contains([]string{"start", "stop", "restart"}, action)
 	}
 	switch method {
-	case "GET":
+	case http.MethodGet:
 		switch p {
-		case "/api/mind/reviews", "/api/mind/cleanup/preview", "/api/mind/cleanup/history", "/api/mind/cleanup/auto", "/api/mind", "/api/mind/machines", "/api/mind/live", "/api/mind/thread", "/api/limits", "/api/events", "/api/history", "/api/cost", "/api/ontology/search", "/api/boxes", "/api/ui/procs", "/api/ports", "/api/docker", "/api/net", "/api/net/peers", "/api/apps", "/api/jarvis/devices":
+		case reviewsPath, cleanupPrefix + "preview", cleanupPrefix + "history", cleanupPrefix + "auto",
+			"/api/mind", machinePath, "/api/mind/live", "/api/mind/thread", "/api/limits",
+			"/api/events", "/api/history", "/api/cost", "/api/ontology/search", "/api/boxes",
+			"/api/ui/procs", "/api/ports", "/api/docker", "/api/net", "/api/net/peers",
+			"/api/apps", "/api/jarvis/devices":
 			return true
 		}
-		if id, ok := strings.CutPrefix(p, "/api/mind/machines/"); ok {
-			return id != "" && !strings.Contains(id, "/")
+		for _, prefix := range []string{machinePath + "/", "/api/jarvis/say/"} {
+			if id, ok := strings.CutPrefix(p, prefix); ok {
+				return id != "" && !strings.Contains(id, "/")
+			}
 		}
-		return strings.HasPrefix(p, "/api/jarvis/say/") || strings.HasPrefix(p, "/api/apps/") && strings.HasSuffix(p, "/log")
-	case "PUT":
-		return p == "/api/mind/cleanup/auto"
-	case "POST":
+	case http.MethodPut:
+		return p == cleanupPrefix+"auto"
+	case http.MethodPost:
 		switch p {
-		case "/api/mind/cleanup/run", "/api/jarvis/listen", "/api/jarvis/ask", "/api/jarvis/confirm", "/api/jarvis/devices", "/api/apps/reload", "/api/proc/kill":
+		case cleanupPrefix + "run", "/api/jarvis/listen", "/api/jarvis/ask", "/api/jarvis/confirm",
+			"/api/jarvis/devices", "/api/proc/kill":
 			return true
 		}
-		return strings.HasPrefix(p, "/api/apps/") && slices.Contains([]string{"start", "stop", "restart"}, path.Base(p))
 	}
 	return false
 }

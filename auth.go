@@ -100,7 +100,7 @@ func (a *app) ownerCookie(r *http.Request) bool {
 	if hasDisplayCookie(r) {
 		return false
 	}
-	if id, _ := r.Context().Value(webSession{}).(string); id != "" {
+	if webSessionID(r) != "" {
 		return true
 	}
 	c, err := r.Cookie("boxdeck")

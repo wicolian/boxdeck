@@ -172,6 +172,9 @@ func (a *app) jarvisSession(r *http.Request) string {
 	if hasDisplayCookie(r) {
 		return ""
 	}
+	if id := webSessionID(r); id != "" {
+		return a.sign("voice:t3:" + id)
+	}
 	if c, err := r.Cookie("boxdeck_tv"); err == nil {
 		if tv, _ := a.tvSession(r); tv && !a.ownerCookie(r) {
 			return "tv:" + a.sign("tv:"+c.Value)

@@ -482,6 +482,16 @@ func serve(cfg config) error {
 		}
 		listeners = append(listeners, l)
 	}
+	web, webApp, err := a.webListener()
+	if err != nil {
+		for _, l := range listeners {
+			l.Close()
+		}
+		return err
+	}
+	if web != nil {
+		listeners = append(listeners, web)
+	}
 	a.health.sample()
 	if !a.mind.demo {
 		go a.watchMachines()
@@ -509,16 +519,6 @@ func serve(cfg config) error {
 			}
 		}
 	}()
-	web, webApp, err := a.webListener()
-	if err != nil {
-		for _, l := range listeners {
-			l.Close()
-		}
-		return err
-	}
-	if web != nil {
-		listeners = append(listeners, web)
-	}
 	errors := make(chan error, len(listeners))
 	for i, l := range listeners {
 		var handler http.Handler = a
