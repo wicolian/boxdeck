@@ -51,6 +51,7 @@ func (s *shortcut) UnmarshalJSON(b []byte) error {
 func (s shortcut) MarshalJSON() ([]byte, error) { return json.Marshal([2]any{s.Name, s.Port}) }
 
 type config struct {
+	Reviews            reviewConfig      `json:"reviews,omitzero"`
 	Jarvis             jarvisConfig      `json:"jarvis,omitzero"`
 	Accounts           []accountHome     `json:"accounts,omitempty"`
 	T3Path             string            `json:"t3Path,omitempty"`

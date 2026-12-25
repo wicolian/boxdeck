@@ -32,6 +32,7 @@ For budgeting, a prepared recording reserves 30 seconds of Scribe, a decision re
 | Say | Intent |
 | --- | --- |
 | Who needs me? | `who_needs_me` |
+| What is waiting for my review? | `reviews_waiting` (counts only) |
 | What is running? | `whats_running` |
 | How is Check search 0 doing? | `thread_status` |
 | How much quota is left? | `limits_left` |

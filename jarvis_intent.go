@@ -202,6 +202,10 @@ func (j *jarvisService) classify(ctx context.Context, who jarvisClient, out *jar
 func (a *app) answerJarvis(ctx context.Context, who jarvisClient, out *jarvisReply) {
 	j := a.jarvis
 	q := jarvisWords(out.Heard)
+	if q == "what is waiting for my review" || q == "what's waiting for my review" || q == "which reviews need me" {
+		a.voiceReviews(ctx, out)
+		return
+	}
 	if a.jarvisSelection(who, q, out) {
 		return
 	}

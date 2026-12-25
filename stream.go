@@ -147,6 +147,7 @@ func (a *app) uiSettings(w http.ResponseWriter, r *http.Request) {
 	var cfg map[string]any
 	_ = json.Unmarshal(b, &cfg)
 	delete(cfg, "jarvis")
+	delete(cfg, "reviews")
 	delete(cfg, "readOnlyTokens")
 	cfg["password"] = "********"
 	cfg["fleetToken"] = "********"
