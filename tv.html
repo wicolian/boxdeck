@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boxdeck</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/tv/mind-readout.css">
+<link rel="stylesheet" href="/tv/tv.css">
+<script type="module" src="/tv/tv.js"></script>
+</head>
+<body>
+<main>
+  <canvas aria-hidden="true"></canvas>
+  <section id="pair" hidden>
+    <h1>Pair this screen</h1>
+    <p>Enter this code in boxdeck Settings on your phone.</p>
+    <output id="code"></output>
+    <p id="expiry"></p>
+  </section>
+  <div id="display" hidden>
+    <div class="agent-readout">
+      <time class="agent-clock" id="clock"></time>
+      <span id="line" class="agent-line" hidden></span>
+      <span id="tag" class="agent-tag" hidden>Needs you</span>
+      <div id="limits" class="agent-limits"></div>
+      <div id="work" class="agent-say" aria-live="polite"></div>
+    </div>
+    <div id="devices"></div>
+    <p id="notice" role="status"></p>
+  </div>
+  <div id="connection" role="status">Connecting…</div>
+</main>
+</body>
+</html>

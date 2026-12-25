@@ -303,9 +303,10 @@ Set `BOXDECK_DEMO=1` to try the new endpoints with 2,000 invented threads and
 five changing agents. Existing management endpoints still control the real
 machine. Use a separate config and port for a demo.
 
-[Pair a TV](./API.md#pair-a-tv) from a signed-in browser or keep using
-`boxdeck token new --read-only tv` for a [status client](./API.md#read-only-tokens).
-Mind hides thread titles on TVs by default.
+Open `/tv` and enter its code in Settings on your phone to [pair a shared
+display](./API.md#shared-display-at-tv). This page always omits thread titles,
+project names and process details. Existing [TV clients](./API.md#pair-a-tv)
+and [read-only tokens](./API.md#read-only-tokens) keep their existing APIs.
 
 [Local disk cleanup](./API.md#local-disk-cleanup) lets a signed-in owner
 preview selected items and review the measured free-space change. Automatic
