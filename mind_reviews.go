@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -250,17 +251,17 @@ func (a *app) readReviews(ctx context.Context, force bool) reviewList {
 	}
 	running := v.watcher.get(3*time.Second, func() *bool { return reviewWatcher(ctx, v.cfg.Watcher) })
 	if now.Before(v.limitedUntil) && (force || v.next.IsZero()) {
-		return staleReviews(v.cached, running, now)
+		return v.stale(running, now)
 	}
 	if now.Before(v.next) && (!force || v.failures > 0) {
 		if v.cached.Stale {
-			return staleReviews(v.cached, running, now)
+			return v.stale(running, now)
 		}
 		// A launch or completed stop can change locally during the GitHub TTL.
 		if v.local.control != nil {
 			local, err := scanReviews(v.cfg, now)
 			if err != nil {
-				return staleReviews(v.cached, running, now)
+				return v.stale(running, now)
 			}
 			v.local = local
 		}
@@ -270,7 +271,8 @@ func (a *app) readReviews(ctx context.Context, force bool) reviewList {
 	var prs []remoteReviewPR
 	var retry time.Time
 	if err == nil {
-		prs, retry, err = v.readGitHub(ctx, local)
+		// The result is shared. One closed page is not a GitHub failure.
+		prs, retry, err = v.readGitHub(context.WithoutCancel(ctx), local)
 	}
 	if retry.After(now) {
 		v.limitedUntil = retry
@@ -282,7 +284,7 @@ func (a *app) readReviews(ctx context.Context, force bool) reviewList {
 			v.next = retry
 		}
 		v.cached.Stale = true
-		return staleReviews(v.cached, running, now)
+		return v.stale(running, now)
 	}
 	v.failures = 0
 	v.next = now.Add(time.Minute)
@@ -292,6 +294,19 @@ func (a *app) readReviews(ctx context.Context, force bool) reviewList {
 	v.local, v.remote = local, prs
 	v.cached = a.reviewRows(local, prs, reviewSince(now.UnixMilli()), running, now)
 	return v.cached
+}
+
+// The switch is saved here, so show its current value even without GitHub.
+func (v *reviewService) stale(running *bool, now time.Time) reviewList {
+	data := staleReviews(v.cached, running, now)
+	if state, err := os.OpenRoot(v.cfg.State); err == nil {
+		defer state.Close()
+		data.Automatic = nil
+		if c := readControl(state); c != nil {
+			data.Automatic = &c.Automatic
+		}
+	}
+	return data
 }
 
 func staleReviews(data reviewList, running *bool, now time.Time) reviewList {

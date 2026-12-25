@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -222,5 +223,31 @@ func TestUnconfirmedReviewStopStillHoldsTheRequest(t *testing.T) {
 	row := h.list().Reviews[0]
 	if row.State != "waiting" || !row.Plan.Hold || row.Plan.Start || slices.Contains(row.Actions, "message") {
 		t.Fatal("lost interrupt receipt let automatic review resume")
+	}
+}
+
+func TestReviewListSurvivesClosedPageAndOutageKeepsSavedSwitch(t *testing.T) {
+	t.Setenv("BOXDECK_DEMO", "0")
+	h := reviewFixtureApp(t)
+	h.write(h.state, reviewControlFile, exampleQueue)
+	ctx, leave := context.WithCancel(t.Context())
+	h.app.reviews.run = func(ctx context.Context, path string, b []byte) ([]byte, error) {
+		leave() // The person closes the page while GitHub is answering.
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return h.github(ctx, path, b)
+	}
+	r := httptest.NewRequest("GET", reviewsPath, nil).WithContext(ctx)
+	r.AddCookie(&http.Cookie{Name: "boxdeck", Value: h.app.cookieValue(time.Now().Add(time.Hour))})
+	h.app.ServeHTTP(httptest.NewRecorder(), r)
+	if next := h.list(); next.Stale || len(next.Reviews) != 1 || next.Automatic == nil || !*next.Automatic {
+		t.Fatal("a closed page was reported as a GitHub outage")
+	}
+	h.offline = true
+	h.app.reviews.next = time.Time{}
+	h.write(h.state, reviewControlFile, strings.Replace(exampleQueue, `"automatic":true`, `"automatic":false`, 1))
+	if down := h.list(); !down.Stale || down.Automatic == nil || *down.Automatic {
+		t.Fatal("an outage showed an old automatic setting")
 	}
 }
