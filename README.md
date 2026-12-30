@@ -314,6 +314,9 @@ changes start off. Scheduled low-space checks record dry runs until enabled.
 Volumes, tagged images and unfamiliar cache folders always require separate
 confirmation.
 
+See [Board](docs/board.md) to watch a shared work list for agents move on the deck,
+with one puffin for each worker.
+
 See [Jarvis voice and iPhone Shortcut setup](docs/jarvis.md) for spoken answers,
 opt-in announcements and confirmed T3 actions.
 

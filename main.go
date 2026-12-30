@@ -335,6 +335,8 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.pairPNG(w, r)
 	case r.URL.Path == "/views-net.js" || r.URL.Path == "/views-net.css":
 		a.netViewAsset(w, r)
+	case r.URL.Path == "/api/board" || r.URL.Path == "/api/board/history":
+		a.boardAPI(w, r)
 	case r.URL.Path == "/cdp" || strings.HasPrefix(r.URL.Path, "/cdp/"):
 		a.cdp(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/"):
