@@ -15,9 +15,11 @@ Without this setting the Board has no menu entry.
 ## On the page
 
 - The first line says what is true now. A question for you comes before everything else, with the worker who asked and the cards that wait for the answer. Answer it where you talk to your agents.
-- Each worker is a puffin with its number on the chest. It paints while it has a card in hand, looks through a spyglass while it reviews, holds a watch while its work waits, and sleeps on the rail when it has nothing in hand.
-- The page asks for changes every three seconds while it is open. A card that changes state flies to its new column. A worker who takes a card goes to it and carries it over. A merged card gets a string of flags.
-- **Replay** shows the last 24 moves again in under a minute.
+- Each worker is a puffin with its number on the chest, and a row in the crew list. It paints while it has a card in hand, looks through a spyglass while it reviews, holds a watch while its work waits, and sleeps when it has nothing in hand. A puffin that is out leaves its shadow in the list.
+- The page asks for changes every three seconds while it is open. The worker who moved a card flies to it, carries it to its new column and flies home. Several moves can be in the air at the same time. A merged card lets signal flags fly.
+- When you come back, the Board first shows the moves you missed (10 at most). A page that just opened shows the last 6 when you missed none. **Skip** goes to now.
+- **Replay** shows the last 24 moves again.
+- With T3 Code connected, a card in hand says what its worker does this second, and the line under it runs. The Board finds the worker by the title of the thread: `Worker 7: ...` or `App 7: ...`. The line is not a measure of progress.
 - A card that is in hand for more than two hours is named under the first line.
 - The flags on the columns are real signal flags. P: ready to sail. D: keep clear, I am at work. Q: I ask for clearance. C: yes. K: I want to talk to you.
 - The sun and moon button changes the Board between dark and light. The browser remembers it. The rest of the deck stays dark.
