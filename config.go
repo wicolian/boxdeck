@@ -56,6 +56,7 @@ type config struct {
 	Jarvis             jarvisConfig      `json:"jarvis,omitzero"`
 	Accounts           []accountHome     `json:"accounts,omitempty"`
 	T3Path             string            `json:"t3Path,omitempty"`
+	Board              string            `json:"board,omitempty"`
 	Port               portNumber        `json:"port"`
 	Bind               string            `json:"bind"`
 	Host               string            `json:"host"`
@@ -189,6 +190,7 @@ func loadConfig(path, home string) (config, error) {
 		return c, fmt.Errorf("mirror must be true, false or auto")
 	}
 	c.T3Path = expandHome(c.T3Path, home)
+	c.Board = expandHome(c.Board, home)
 	c.FilesRoot = expandHome(c.FilesRoot, home)
 	c.FilesRoot, err = filepath.Abs(c.FilesRoot)
 	if err != nil {

@@ -66,6 +66,7 @@ input[type="search"]::-webkit-search-cancel-button{-webkit-appearance:none;appea
 <link rel="stylesheet" href="/assets/mind/frame.css">
 <link rel="stylesheet" href="/assets/mind/cleanup.css">
 <link rel="stylesheet" href="/assets/mind/reviews-voice.css">
+<link rel="stylesheet" href="/assets/mind/board.css">
 </head>
 <body>
 <header class="deckbar">
@@ -87,6 +88,7 @@ input[type="search"]::-webkit-search-cancel-button{-webkit-appearance:none;appea
 <main>
 <div id="mind-view" class="view" hidden></div>
 <div id="reviews-view" class="view" hidden></div>
+<div id="board-view" class="view" hidden></div>
 <header class="mast"><div class="context"><h1 id="view-title" tabindex="-1">Overview</h1><span class="host" id="host">Connecting</span></div><div class="mast-actions"><span id="live-status" class="live-label stale"><span class="lamp"></span><span id="live-status-text">Connecting</span></span><button class="shortcut-hint" id="help-open" aria-label="Keyboard shortcuts" title="Keyboard shortcuts">?</button></div></header>
 <div id="overview-focus" class="overview-focus"><div class="overview-focus-links"><div id="overview-alert-line" class="overview-alert-line" hidden></div><div id="overview-quick" class="quick"></div><button data-free-space aria-haspopup="dialog">Free up space</button></div></div>
 <p id="connection" class="notice" role="status"></p>
@@ -143,9 +145,11 @@ const age=n=>n<60?Math.floor(n)+'s':n<3600?Math.floor(n/60)+'m':n<86400?Math.flo
 const ago=t=>age(Math.max(0,(Date.now()-t)/1000));
 const nav=[['mind','Brain','M11 5C8 1 4 4 4 8C0 10 2 17 5 17C6 22 11 21 11 18V5ZM11 5C14 1 18 4 18 8C22 10 20 17 17 17C16 22 11 21 11 18M4 8Q8 8 8 11M18 8Q14 8 14 11M5 17Q5 14 8 14M17 17Q17 14 14 14'],['overview','Overview','M3 3h6v6H3z M13 3h6v6h-6z M3 13h6v6H3z M13 13h6v6h-6z'],['ports','Ports','M4 8h14v10H4z M8 8V4 M14 8V4 M8 13h6'],['processes','Processes','M3 16h3l3-10 4 13 3-8h4'],['agents','Agents','M8 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M4 20v-3a7 7 0 0 1 14 0v3'],['alerts','Alerts','M4 17h14l-1.5-3V9a5.5 5.5 0 0 0-11 0v5L4 17z M9 20q2 2 4 0'],['usage','Usage','M4 19V9 M10 19V4 M16 19v-7 M3 19h15'],['terminal','Terminal','M4 6l5 5-5 5 M12 17h6'],['apps','Apps','M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z'],['files','Files','M3 6h7l2 3h7v10H3z'],['git','Git','M4 5h16v14H4z M8 9h8 M8 13h5 M8 17h8'],['browser','Browser','M3 5h18v14H3z M3 9h18 M7 7h.01 M10 7h.01'],['docker','Docker','M3 10h16v8H3z M6 10V6h4v4 M12 10V6h4v4 M8 18v3 M14 18v3'],['network','Network','M12 4v5 M5 18h14 M7 18v-4h10v4 M5 18l-2 2 M19 18l2 2 M12 9l-7 5 M12 9l7 5'],['boxes','Boxes','M3 4h16v6H3z M3 14h16v6H3z M6 7h1 M6 17h1'],['settings','Settings','M4 6h14 M4 12h14 M4 18h14 M8 3v6 M14 9v6 M8 15v6'],['herd','Agent controls','M4 7h16M4 12h16M4 17h16 M8 4v16']];
 nav.push(['reviews','Reviews','M6 7v9M16 16v-5a6 6 0 0 0-6-6m3-3-3 3 3 3M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M14 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0']);
+nav.push(['board','Board','M4 3v18M4 4l14 3v6L4 16']);
 const navGroups=[
   ['mind','Brain',['mind','agents','usage']],
   ['machines','Machines',['overview','processes','ports','docker','network','boxes','apps']],
+  ['board','Board',['board']],
   ['reviews','Reviews',['reviews']],
   ['alerts','Alerts',['alerts']],
   ['files','Files',['files']],
@@ -422,6 +426,7 @@ route();connectStream();refresh();loadSettings();setInterval(refresh,5000);setIn
 <script type="module" src="/assets/mind/cleanup.js"></script>
 <script type="module" src="/assets/mind/tv-owner.js"></script>
 <script type="module" src="/assets/mind/reviews.js"></script>
+<script type="module" src="/assets/mind/board.js"></script>
 <script type="module" src="/assets/mind/voice-control.js"></script>
 </body>
 </html>

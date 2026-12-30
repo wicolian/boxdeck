@@ -88,6 +88,9 @@ every 15 seconds after the initial scan. The initial source is `none` until
 a compatible snapshot loads. The live reader runs independently. If a read
 fails, it retains the last good time and marks the response stale.
 
+`GET /api/board` and `GET /api/board/history` read the shared work list set as `board`
+in the deck config. See [Board](docs/board.md) for the fields and the file.
+
 The graph connects projects, threads, runs, agents, accounts, models, machines
 and PRs. Follow `fromId` and `toId` on the contains, spawned, ran, usedAccount,
 usedModel, runsOn and opened links. The read-only MCP tools `ontology`,
