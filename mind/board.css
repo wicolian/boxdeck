@@ -206,6 +206,8 @@ body .b-sheet h3 { margin: 24px 0 10px; font-size: 15px; font-weight: 560; }
   #board-view .b-rail:not([hidden]) ~ .b-tabs { margin-top: 0; }
   #board-view .b-tabs button { position: relative; min-height: 44px; padding: 0 4px; border: 0; border-radius: 10px; background: none; color: var(--ink-2); font-size: 14px; white-space: nowrap; }
   #board-view .b-tabs b { margin-left: 5px; }
+  #board-view .b-tabs [aria-selected="true"] b { color: inherit; }
+  #board-view .b-last button { padding: 6px 0; }
   #board-view .b-tabs [aria-selected="true"] { background: #31507e; color: var(--ink); box-shadow: 0 1px 3px var(--cast); }
   [data-board-light] #board-view .b-tabs [aria-selected="true"] { background: #fff; }
   body[data-board-light][data-view="board"] #deck-nav { background: #f3f6f9; }
